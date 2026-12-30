@@ -1,0 +1,76 @@
+# Wandtato
+
+A dummy project for trying out herdr and Herdr World. Names and numbers below are
+starting points, not decisions.
+
+## Game Concept (1-2 sentences)
+
+A Brotato-like arena survivor: short waves, auto-firing weapons, a shop between
+waves. The weapons are Noita-like wands, and the shop sells spells to slot into them
+rather than finished weapons.
+
+## Core Gameplay Mechanics
+
+- **Arena waves** — the player only moves; wands aim at the nearest enemy and fire on
+  their own. A wave ends on a timer.
+- **Wands** — a wand has a number of slots, a cast delay, a recharge time, and a mana
+  pool that refills over time.
+- **Wand crafting** — spells sit in the slots in order and are cast left to right. A
+  modifier changes the next projectile, a multicast casts the next few at once, and a
+  trigger casts what follows it where its projectile hits.
+- **Shop** — enemies drop gold; between waves it buys spells, wands and stat items.
+
+## Starting spells
+
+| Spell | Kind | Effect |
+| --- | --- | --- |
+| Spark | projectile | fast, cheap, low damage |
+| Bomb | projectile | slow, explodes on hit |
+| Double cast | multicast | casts the next two spells together |
+| Damage up | modifier | next projectile deals more damage |
+| Bounce | modifier | next projectile ricochets |
+| Trigger spark | trigger | on hit, casts the next spell from the impact |
+
+## Controls
+
+- WASD or arrow keys to move
+- Mouse for the shop and for dragging spells between slots
+- Escape to pause or leave a screen
+
+## Art Style
+
+Plain coloured shapes until the game is fun.
+
+## Audio
+
+None to begin with.
+
+## Levels/Progression
+
+One arena, ten waves of 30 seconds, more and tougher enemies each wave.
+
+## Win/Lose Conditions
+
+- Win by surviving wave ten.
+- Lose when health reaches zero.
+
+## Candidate tasks
+
+Each one ends in something a player can see. Tasks 3, 4 and 5 only need task 2, so
+they can go to separate agents.
+
+| # | Task | Done when | After |
+| --- | --- | --- | --- |
+| 1 | Move in an arena | Play! shows a player that WASD moves and the arena edge stops | – |
+| 2 | Survive enemies | enemies chase the player, a fixed wand kills them, and contact can end the run | 1 |
+| 3 | Fire from wand slots | a wand holding Double cast, Spark, Spark visibly fires pairs and pauses to recharge | 2 |
+| 4 | Waves | a countdown ends the wave, clears the arena and starts a harder one | 2 |
+| 5 | Gold | killed enemies drop gold, walking over it raises a counter | 2 |
+| 6 | Edit wands between waves | dragging a spell to another slot changes how the wand fires next wave | 3, 4 |
+| 7 | Spell shop | gold buys one of three offered spells, which can then be slotted | 5, 6 |
+| 8 | Triggers and modifiers | Trigger spark followed by Bomb explodes where the spark hits | 3 |
+
+## Inspiration/References
+
+- Brotato — wave and shop rhythm
+- Noita — wand slots, cast order, modifiers and triggers
