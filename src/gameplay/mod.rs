@@ -49,6 +49,9 @@ impl Plugin for GameplayPlugin {
 pub enum Phase {
     #[default]
     Fighting,
+    /// Between two waves, with the player still alive.
+    Break,
+    Won,
     Lost,
 }
 
@@ -100,7 +103,8 @@ fn pause_or_leave(
     match (phase.get(), pause.as_deref().map(State::get)) {
         (Phase::Fighting, Some(Pause::Paused)) => next_pause.set(Pause::Running),
         (Phase::Fighting, _) => next_pause.set(Pause::Paused),
-        (Phase::Lost, _) => next_screen.set(Screen::Main),
+        (Phase::Break, _) => {}
+        (Phase::Won | Phase::Lost, _) => next_screen.set(Screen::Main),
     }
 }
 
@@ -167,14 +171,27 @@ mod tests {
     }
 
     #[test]
-    fn escape_leaves_a_lost_run() {
+    fn escape_leaves_a_run_that_is_over() {
+        for over in [Phase::Lost, Phase::Won] {
+            let mut app = playing((EscapePlugin, escapable));
+            app.world_mut().resource_mut::<NextState<Phase>>().set(over);
+            app.update();
+            press_escape(app.world_mut(), false);
+            app.update();
+            assert_eq!(*app.world().resource::<State<Screen>>(), Screen::Main);
+        }
+    }
+
+    #[test]
+    fn escape_does_nothing_between_waves() {
         let mut app = playing((EscapePlugin, escapable));
         app.world_mut()
             .resource_mut::<NextState<Phase>>()
-            .set(Phase::Lost);
+            .set(Phase::Break);
         app.update();
         press_escape(app.world_mut(), false);
         app.update();
-        assert_eq!(*app.world().resource::<State<Screen>>(), Screen::Main);
+        assert_eq!(*app.world().resource::<State<Screen>>(), Screen::Gameplay);
+        assert_eq!(*app.world().resource::<State<Phase>>(), Phase::Break);
     }
 }
