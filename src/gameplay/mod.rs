@@ -9,6 +9,7 @@ mod hud;
 mod menus;
 mod player;
 mod projectile;
+mod spell;
 mod wand;
 mod waves;
 
