@@ -1,29 +1,45 @@
-//! The player's body and how the keyboard moves it.
+//! The player's body: how the keyboard moves it, and the run ending with its health.
 
 use bevy::prelude::*;
 
-use super::arena::clamp_to_arena;
+use super::{
+    Phase, Step,
+    arena::clamp_to_arena,
+    combat::{Health, Killed, Radius},
+    hud::Hud,
+};
 use crate::screens::Screen;
 
 const RADIUS: f32 = 16.0;
 const SPEED: f32 = 260.0;
+const HEALTH: f32 = 100.0;
 
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(Screen::Gameplay), spawn_player)
-            .add_systems(Update, move_player.run_if(in_state(Screen::Gameplay)));
+        app.add_observer(show_health)
+            .add_observer(lose_run)
+            .add_systems(OnEnter(Screen::Gameplay), spawn_player)
+            .add_systems(
+                Update,
+                (move_player.in_set(Step::Move), update_health_readout),
+            );
     }
 }
 
 #[derive(Component)]
 pub struct Player;
 
+#[derive(Component)]
+struct HealthReadout;
+
 fn spawn_player(mut commands: Commands) {
     commands.spawn((
         DespawnOnExit(Screen::Gameplay),
         Player,
+        Health::full(HEALTH),
+        Radius(RADIUS),
         Sprite::from_color(Color::srgb(0.35, 0.75, 1.0), Vec2::splat(2.0 * RADIUS)),
     ));
 }
@@ -55,26 +71,37 @@ fn direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
     .normalize_or_zero()
 }
 
+fn lose_run(
+    killed: On<Killed>,
+    players: Query<(), With<Player>>,
+    mut next: ResMut<NextState<Phase>>,
+) {
+    if players.contains(killed.entity) {
+        next.set(Phase::Lost);
+    }
+}
+
+fn show_health(hud: On<Add<Hud>>, mut commands: Commands) {
+    commands.spawn((HealthReadout, Text::default(), ChildOf(hud.entity)));
+}
+
+fn update_health_readout(
+    health: Single<&Health, With<Player>>,
+    mut readout: Single<&mut Text, With<HealthReadout>>,
+) {
+    let text = format!("Health {:.0}/{:.0}", health.current, health.max);
+    readout.set_if_neq(Text(text));
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
-
     use super::*;
-    use crate::gameplay::arena::ARENA_SIZE;
-
-    fn playing() -> App {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin, PlayerPlugin))
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-                100,
-            )))
-            .init_resource::<ButtonInput<KeyCode>>()
-            .insert_state(Screen::Gameplay);
-        app.update();
-        app
-    }
+    use crate::gameplay::{
+        arena::ARENA_SIZE,
+        combat::{CombatPlugin, Hit},
+        hud::HudPlugin,
+        testing::{FRAME, count, playing, run_frames},
+    };
 
     fn hold(app: &mut App, keys: &[KeyCode], frames: usize) {
         for key in keys {
@@ -82,9 +109,7 @@ mod tests {
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(*key);
         }
-        for _ in 0..frames {
-            app.update();
-        }
+        run_frames(app, frames);
     }
 
     fn position(app: &mut App) -> Vec2 {
@@ -99,41 +124,64 @@ mod tests {
     #[test]
     fn wasd_and_arrows_move_the_same_way() {
         for key in [KeyCode::KeyW, KeyCode::ArrowUp] {
-            let mut app = playing();
+            let mut app = playing(PlayerPlugin);
             hold(&mut app, &[key], 1);
-            assert!(position(&mut app).abs_diff_eq(Vec2::new(0.0, SPEED * 0.1), 0.01));
+            assert!(position(&mut app).abs_diff_eq(Vec2::new(0.0, SPEED * FRAME), 0.01));
         }
     }
 
     #[test]
     fn a_diagonal_is_no_faster_than_a_straight_line() {
-        let mut app = playing();
+        let mut app = playing(PlayerPlugin);
         hold(&mut app, &[KeyCode::KeyD, KeyCode::KeyS], 1);
-        assert!((position(&mut app).length() - SPEED * 0.1).abs() < 0.01);
+        assert!((position(&mut app).length() - SPEED * FRAME).abs() < 0.01);
     }
 
     #[test]
     fn opposite_keys_cancel_out() {
-        let mut app = playing();
+        let mut app = playing(PlayerPlugin);
         hold(&mut app, &[KeyCode::KeyA, KeyCode::ArrowRight], 3);
         assert_eq!(position(&mut app), Vec2::ZERO);
     }
 
     #[test]
     fn the_arena_edge_stops_the_player() {
-        let mut app = playing();
+        let mut app = playing(PlayerPlugin);
         hold(&mut app, &[KeyCode::KeyD], 100);
         assert_eq!(position(&mut app).x, ARENA_SIZE.x / 2.0 - RADIUS);
     }
 
     #[test]
     fn leaving_the_screen_removes_the_player() {
-        let mut app = playing();
+        let mut app = playing(PlayerPlugin);
         app.world_mut()
             .resource_mut::<NextState<Screen>>()
             .set(Screen::Main);
         app.update();
-        let players = app.world_mut().query::<&Player>().iter(app.world()).count();
-        assert_eq!(players, 0);
+        assert_eq!(count::<Player>(&mut app), 0);
+    }
+
+    #[test]
+    fn the_run_is_lost_when_health_reaches_zero() {
+        let mut app = playing((CombatPlugin, HudPlugin, PlayerPlugin));
+        let entity = app
+            .world_mut()
+            .query_filtered::<Entity, With<Player>>()
+            .single(app.world())
+            .unwrap();
+        let mut hit = |damage| {
+            app.world_mut().trigger(Hit { entity, damage });
+            run_frames(&mut app, 2);
+            let readout = app
+                .world_mut()
+                .query_filtered::<&Text, With<HealthReadout>>()
+                .single(app.world())
+                .unwrap()
+                .0
+                .clone();
+            (readout, *app.world().resource::<State<Phase>>().get())
+        };
+        assert_eq!(hit(60.0), ("Health 40/100".into(), Phase::Fighting));
+        assert_eq!(hit(60.0), ("Health 0/100".into(), Phase::Lost));
     }
 }
