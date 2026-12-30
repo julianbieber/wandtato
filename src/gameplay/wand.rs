@@ -1,4 +1,5 @@
-//! Wands: they aim at the enemy nearest to the player and fire on their own.
+//! Wands: they aim at the enemy nearest to the player and cast the spells in their
+//! slots on their own.
 
 use std::time::Duration;
 
@@ -9,12 +10,10 @@ use super::{
     enemy::Enemy,
     player::Player,
     projectile::{Projectile, projectile},
+    spell::{Cast, Spell, next_cast},
 };
 
-const PROJECTILE_SPEED: f32 = 600.0;
-const PROJECTILE_RADIUS: f32 = 4.0;
-const DAMAGE: f32 = 10.0;
-const CAST_DELAY: Duration = Duration::from_millis(400);
+const SHOT_SPACING: f32 = 14.0;
 
 pub struct WandPlugin;
 
@@ -28,13 +27,60 @@ impl Plugin for WandPlugin {
 /// A wand, held by being a child of the player.
 #[derive(Component)]
 pub struct Wand {
-    cast_delay: Timer,
+    slots: Vec<Option<Spell>>,
+    cast_delay: Duration,
+    recharge: Duration,
+    max_mana: f32,
+    mana_per_second: f32,
+    mana: f32,
+    next_slot: usize,
+    pause: Duration,
+}
+
+impl Wand {
+    fn starting() -> Self {
+        Self {
+            slots: vec![
+                Some(Spell::DoubleCast),
+                Some(Spell::Spark),
+                Some(Spell::Spark),
+                None,
+            ],
+            cast_delay: Duration::from_millis(200),
+            recharge: Duration::from_millis(800),
+            max_mana: 50.0,
+            mana_per_second: 20.0,
+            mana: 50.0,
+            next_slot: 0,
+            pause: Duration::ZERO,
+        }
+    }
+
+    fn pass_time(&mut self, delta: Duration) {
+        self.pause = self.pause.saturating_sub(delta);
+        self.mana = (self.mana + self.mana_per_second * delta.as_secs_f32()).min(self.max_mana);
+    }
+
+    fn try_cast(&mut self) -> Option<Cast> {
+        if !self.pause.is_zero() {
+            return None;
+        }
+        let cast = next_cast(&self.slots, self.next_slot)?;
+        if self.mana < cast.mana_cost.min(self.max_mana) {
+            return None;
+        }
+        self.mana = (self.mana - cast.mana_cost).max(0.0);
+        self.pause = match cast.next {
+            Some(_) => self.cast_delay,
+            None => self.recharge,
+        };
+        self.next_slot = cast.next.unwrap_or(0);
+        Some(cast)
+    }
 }
 
 fn equip_player(player: On<Add<Player>>, mut commands: Commands) {
-    let mut cast_delay = Timer::new(CAST_DELAY, TimerMode::Once);
-    cast_delay.finish();
-    commands.spawn((Wand { cast_delay }, ChildOf(player.entity)));
+    commands.spawn((Wand::starting(), ChildOf(player.entity)));
 }
 
 fn fire(
@@ -47,20 +93,29 @@ fn fire(
     let from = player.translation.truncate();
     let target = nearest(from, enemies.iter().map(|at| at.translation.truncate()));
     for mut wand in &mut wands {
-        wand.cast_delay.tick(time.delta());
-        let Some(target) = target.filter(|_| wand.cast_delay.is_finished()) else {
+        wand.pass_time(time.delta());
+        let Some(target) = target else {
             continue;
         };
-        wand.cast_delay.reset();
-        commands.spawn(projectile(
-            Projectile {
-                velocity: (target - from).normalize_or(Vec2::X) * PROJECTILE_SPEED,
-                damage: DAMAGE,
-            },
-            PROJECTILE_RADIUS,
-            from,
-        ));
+        let Some(cast) = wand.try_cast() else {
+            continue;
+        };
+        let direction = (target - from).normalize_or(Vec2::X);
+        for (index, shot) in cast.shots.iter().enumerate() {
+            commands.spawn(projectile(
+                Projectile {
+                    velocity: direction * shot.speed,
+                    damage: shot.damage,
+                },
+                shot.radius,
+                from + direction.perp() * abreast(index, cast.shots.len()),
+            ));
+        }
     }
+}
+
+fn abreast(index: usize, count: usize) -> f32 {
+    (index as f32 - (count as f32 - 1.0) / 2.0) * SHOT_SPACING
 }
 
 fn nearest(from: Vec2, targets: impl Iterator<Item = Vec2>) -> Option<Vec2> {
@@ -74,8 +129,10 @@ fn nearest(from: Vec2, targets: impl Iterator<Item = Vec2>) -> Option<Vec2> {
 mod tests {
     use super::*;
     use crate::gameplay::{
+        combat::{CombatPlugin, Health},
         enemy::enemy,
         player::PlayerPlugin,
+        projectile::ProjectilePlugin,
         testing::{count, playing, run_frames},
     };
 
@@ -91,32 +148,116 @@ mod tests {
         assert_eq!(nearest(Vec2::ZERO, std::iter::empty()), None);
     }
 
+    fn wand(slots: &[Option<Spell>], mana: f32, max_mana: f32) -> Wand {
+        Wand {
+            slots: slots.to_vec(),
+            cast_delay: Duration::from_millis(100),
+            recharge: Duration::from_millis(300),
+            max_mana,
+            mana_per_second: 10.0,
+            mana,
+            next_slot: 0,
+            pause: Duration::ZERO,
+        }
+    }
+
+    fn cast_times(wand: &mut Wand, ticks: usize) -> Vec<usize> {
+        (0..ticks)
+            .filter(|tick| {
+                if *tick > 0 {
+                    wand.pass_time(Duration::from_millis(100));
+                }
+                wand.try_cast().is_some()
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_wand_waits_for_an_enemy_and_then_out_its_cast_delay() {
+    fn casts_are_a_cast_delay_apart_and_a_recharge_follows_the_last() {
+        let mut wand = wand(&[Some(Spell::Spark), Some(Spell::Spark), None], 90.0, 90.0);
+        assert_eq!(cast_times(&mut wand, 10), [0, 1, 4, 5, 8, 9]);
+    }
+
+    #[test]
+    fn a_wand_short_of_mana_waits_until_it_can_pay_for_the_whole_cast() {
+        let slots = [
+            Some(Spell::DoubleCast),
+            Some(Spell::Spark),
+            Some(Spell::Spark),
+        ];
+        let mut wand = wand(&slots, 0.0, 50.0);
+        wand.pass_time(Duration::from_secs(1));
+        assert_eq!(wand.try_cast(), None);
+        assert_eq!(wand.mana, 10.0);
+        wand.pass_time(Duration::from_millis(500));
+        assert_eq!(wand.try_cast().unwrap().shots.len(), 2);
+        assert_eq!(wand.mana, 3.0);
+    }
+
+    #[test]
+    fn a_cast_dearer_than_the_whole_pool_goes_off_at_full_mana() {
+        let mut wand = wand(&[Some(Spell::Spark)], 0.0, 4.0);
+        wand.pass_time(Duration::from_millis(300));
+        assert_eq!(wand.try_cast(), None);
+        wand.pass_time(Duration::from_secs(1));
+        assert!(wand.try_cast().is_some());
+        assert_eq!(wand.mana, 0.0);
+    }
+
+    #[test]
+    fn mana_refills_no_further_than_its_maximum() {
+        let mut wand = wand(&[], 0.0, 5.0);
+        wand.pass_time(Duration::from_secs(60));
+        assert_eq!(wand.mana, 5.0);
+    }
+
+    #[test]
+    fn the_starting_wand_is_never_held_up_by_mana() {
+        let mut wand = Wand::starting();
+        let times = cast_times(&mut wand, 801);
+        assert_eq!(times, (0..=800).step_by(8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_player_waits_for_an_enemy_and_then_fires_pairs_with_pauses() {
         let mut app = playing((PlayerPlugin, WandPlugin));
         run_frames(&mut app, 5);
         assert_eq!(count::<Projectile>(&mut app), 0);
         app.world_mut()
             .spawn(enemy(STILL, 10.0, Vec2::new(0.0, 200.0)));
         run_frames(&mut app, 1);
-        assert_eq!(count::<Projectile>(&mut app), 1);
-        run_frames(&mut app, 3);
-        assert_eq!(count::<Projectile>(&mut app), 1);
-        run_frames(&mut app, 2);
         assert_eq!(count::<Projectile>(&mut app), 2);
+        run_frames(&mut app, 7);
+        assert_eq!(count::<Projectile>(&mut app), 2);
+        run_frames(&mut app, 1);
+        assert_eq!(count::<Projectile>(&mut app), 4);
     }
 
     #[test]
-    fn a_shot_flies_at_the_enemy() {
+    fn a_pair_flies_side_by_side_at_the_enemy() {
         let mut app = playing((PlayerPlugin, WandPlugin));
         app.world_mut()
             .spawn(enemy(STILL, 10.0, Vec2::new(0.0, -200.0)));
         run_frames(&mut app, 1);
-        let shot = app
+        let mut shots: Vec<(f32, Vec2)> = app
             .world_mut()
-            .query::<&Projectile>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(shot.velocity, Vec2::new(0.0, -PROJECTILE_SPEED));
+            .query::<(&Transform, &Projectile)>()
+            .iter(app.world())
+            .map(|(at, shot)| (at.translation.x, shot.velocity))
+            .collect();
+        shots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let velocity = Vec2::new(0.0, -600.0);
+        assert_eq!(shots, [(-7.0, velocity), (7.0, velocity)]);
+    }
+
+    #[test]
+    fn both_shots_of_a_pair_hit_a_distant_enemy() {
+        let mut app = playing((CombatPlugin, PlayerPlugin, ProjectilePlugin, WandPlugin));
+        let target = app
+            .world_mut()
+            .spawn(enemy(STILL, 100.0, Vec2::new(480.0, 0.0)))
+            .id();
+        run_frames(&mut app, 10);
+        assert_eq!(app.world().get::<Health>(target).unwrap().current, 80.0);
     }
 }
