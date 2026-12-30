@@ -1,59 +1,135 @@
-//! When, where and how strong enemies arrive.
+//! The waves of a run: how long they last, how hard they are, and when and where
+//! their enemies arrive.
 
 use std::time::Duration;
 
 use bevy::prelude::*;
 
 use super::{
-    Step,
+    Phase, Step,
     arena::ARENA_SIZE,
+    combat::Health,
     enemy::{Enemy, enemy},
+    hud::Hud,
     player::Player,
 };
 use crate::screens::Screen;
 
-const SPAWN_INTERVAL: Duration = Duration::from_millis(900);
+const WAVES: u32 = 10;
+const WAVE_LENGTH: Duration = Duration::from_secs(30);
 const SAFE_DISTANCE: f32 = 200.0;
-const HEALTH: f32 = 20.0;
-const GRUNT: Enemy = Enemy {
-    speed: 90.0,
-    damage: 10.0,
-};
 
 pub struct WavesPlugin;
 
 impl Plugin for WavesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(Screen::Gameplay), start_arrivals)
-            .add_systems(Update, send_enemies.in_set(Step::Move));
+        app.add_observer(show_wave)
+            .add_systems(OnEnter(Screen::Gameplay), start_first_wave)
+            .add_systems(OnEnter(Phase::Break), restore_health)
+            .add_systems(OnExit(Phase::Break), advance_wave)
+            .add_systems(
+                Update,
+                (
+                    (send_enemies, count_down).chain().in_set(Step::Move),
+                    update_wave_readout.run_if(in_state(Screen::Gameplay)),
+                ),
+            );
     }
 }
 
 #[derive(Resource)]
-struct Arrivals {
-    interval: Timer,
+struct Wave {
+    number: u32,
+    countdown: Timer,
+    arrivals: Timer,
     sent: u32,
 }
 
-fn start_arrivals(mut commands: Commands) {
-    commands.insert_resource(Arrivals {
-        interval: Timer::new(SPAWN_INTERVAL, TimerMode::Repeating),
-        sent: 0,
-    });
+impl Wave {
+    fn new(number: u32) -> Self {
+        let interval = WAVE_LENGTH / difficulty(number).enemies;
+        Self {
+            number,
+            countdown: Timer::new(WAVE_LENGTH, TimerMode::Once),
+            arrivals: Timer::new(interval, TimerMode::Repeating),
+            sent: 0,
+        }
+    }
+}
+
+struct Difficulty {
+    enemies: u32,
+    health: f32,
+    enemy: Enemy,
+}
+
+fn difficulty(wave: u32) -> Difficulty {
+    let harder = wave - 1;
+    let growth = harder as f32;
+    Difficulty {
+        enemies: 33 + 5 * harder,
+        health: 20.0 + 5.0 * growth,
+        enemy: Enemy {
+            speed: 90.0 + 5.0 * growth,
+            damage: 10.0 + growth,
+        },
+    }
+}
+
+#[derive(Component)]
+struct WaveReadout;
+
+fn start_first_wave(mut commands: Commands) {
+    commands.insert_resource(Wave::new(1));
+}
+
+fn advance_wave(mut wave: ResMut<Wave>) {
+    *wave = Wave::new(wave.number + 1);
+}
+
+fn restore_health(mut health: Single<&mut Health, With<Player>>) {
+    **health = Health::full(health.max);
 }
 
 fn send_enemies(
     time: Res<Time>,
     player: Single<&Transform, With<Player>>,
-    mut arrivals: ResMut<Arrivals>,
+    mut wave: ResMut<Wave>,
     mut commands: Commands,
 ) {
-    arrivals.interval.tick(time.delta());
-    for _ in 0..arrivals.interval.times_finished_this_tick() {
-        let position = arrival_point(arrivals.sent, player.translation.truncate());
-        arrivals.sent += 1;
-        commands.spawn(enemy(GRUNT, HEALTH, position));
+    let Difficulty {
+        health,
+        enemy: kind,
+        ..
+    } = difficulty(wave.number);
+    wave.arrivals.tick(time.delta());
+    for _ in 0..wave.arrivals.times_finished_this_tick() {
+        let position = arrival_point(wave.sent, player.translation.truncate());
+        wave.sent += 1;
+        commands.spawn(enemy(kind, health, position));
     }
+}
+
+fn count_down(time: Res<Time>, mut wave: ResMut<Wave>, mut next: ResMut<NextState<Phase>>) {
+    if wave.countdown.tick(time.delta()).just_finished() {
+        next.set(if wave.number < WAVES {
+            Phase::Break
+        } else {
+            Phase::Won
+        });
+    }
+}
+
+fn show_wave(hud: On<Add<Hud>>, mut commands: Commands) {
+    commands.spawn((WaveReadout, Text::default(), ChildOf(hud.entity)));
+}
+
+fn update_wave_readout(wave: Res<Wave>, mut readout: Single<&mut Text, With<WaveReadout>>) {
+    let seconds = wave.countdown.remaining_secs().ceil();
+    readout.set_if_neq(Text(format!(
+        "Wave {}/{WAVES}   {seconds:.0} s",
+        wave.number
+    )));
 }
 
 fn arrival_point(index: u32, player: Vec2) -> Vec2 {
@@ -85,16 +161,189 @@ fn edge_point(fraction: f32) -> Vec2 {
 mod tests {
     use super::*;
     use crate::gameplay::{
+        Pause,
+        combat::{CombatPlugin, Hit},
+        hud::HudPlugin,
         player::PlayerPlugin,
+        projectile::{Projectile, projectile},
         testing::{FRAME, count, playing, run_frames},
     };
 
+    fn run() -> App {
+        playing((CombatPlugin, HudPlugin, PlayerPlugin, WavesPlugin))
+    }
+
+    fn enter(app: &mut App, phase: Phase) {
+        app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(phase);
+        app.update();
+    }
+
+    fn phase(app: &App) -> Phase {
+        *app.world().resource::<State<Phase>>().get()
+    }
+
+    fn wave(app: &App) -> &Wave {
+        app.world().resource::<Wave>()
+    }
+
+    fn nearly_end_wave(app: &mut App) {
+        let almost = WAVE_LENGTH - Duration::from_secs_f32(FRAME / 2.0);
+        app.world_mut()
+            .resource_mut::<Wave>()
+            .countdown
+            .set_elapsed(almost);
+    }
+
+    fn end_wave(app: &mut App) {
+        nearly_end_wave(app);
+        run_frames(app, 2);
+    }
+
+    fn player_health(app: &mut App) -> Mut<'_, Health> {
+        app.world_mut()
+            .query_filtered::<&mut Health, With<Player>>()
+            .single_mut(app.world_mut())
+            .unwrap()
+    }
+
+    fn readout(app: &mut App) -> String {
+        app.world_mut()
+            .query_filtered::<&Text, With<WaveReadout>>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone()
+    }
+
+    #[test]
+    fn every_wave_brings_more_and_tougher_enemies() {
+        for number in 1..WAVES {
+            let (now, next) = (difficulty(number), difficulty(number + 1));
+            assert!(next.enemies > now.enemies);
+            assert!(next.health > now.health);
+            assert!(next.enemy.speed > now.enemy.speed);
+            assert!(next.enemy.damage > now.enemy.damage);
+        }
+    }
+
     #[test]
     fn enemies_keep_arriving() {
-        let mut app = playing((PlayerPlugin, WavesPlugin));
-        let frames = (3.0 * SPAWN_INTERVAL.as_secs_f32() / FRAME).ceil() as usize;
-        run_frames(&mut app, frames + 1);
+        let mut app = run();
+        let interval = wave(&app).arrivals.duration().as_secs_f32();
+        run_frames(&mut app, (3.0 * interval / FRAME).ceil() as usize + 1);
         assert_eq!(count::<Enemy>(&mut app), 3);
+    }
+
+    #[test]
+    fn a_wave_lasts_its_full_length() {
+        let mut app = run();
+        let frames = (WAVE_LENGTH.as_secs_f32() / FRAME) as usize;
+        run_frames(&mut app, frames - 2);
+        assert_eq!(phase(&app), Phase::Fighting);
+        run_frames(&mut app, 4);
+        assert_eq!(phase(&app), Phase::Break);
+    }
+
+    #[test]
+    fn the_end_of_a_wave_clears_the_arena_but_keeps_the_player_and_heals_them() {
+        let mut app = run();
+        run_frames(&mut app, 20);
+        let shot = Projectile {
+            velocity: Vec2::ZERO,
+            damage: 1.0,
+        };
+        app.world_mut().spawn(projectile(shot, 4.0, Vec2::ZERO));
+        player_health(&mut app).current = 1.0;
+        assert!(count::<Enemy>(&mut app) > 0);
+        end_wave(&mut app);
+        assert_eq!(phase(&app), Phase::Break);
+        assert_eq!(count::<Enemy>(&mut app), 0);
+        assert_eq!(count::<Projectile>(&mut app), 0);
+        let health = *player_health(&mut app);
+        assert_eq!(health, Health::full(health.max));
+    }
+
+    #[test]
+    fn the_wave_after_a_break_is_the_next_one_with_a_full_countdown() {
+        let mut app = run();
+        end_wave(&mut app);
+        enter(&mut app, Phase::Fighting);
+        assert_eq!(readout(&mut app), "Wave 2/10   30 s");
+        run_frames(&mut app, 11);
+        let health = app
+            .world_mut()
+            .query_filtered::<&Health, With<Enemy>>()
+            .iter(app.world())
+            .next()
+            .unwrap();
+        assert_eq!(health.max, difficulty(2).health);
+    }
+
+    #[test]
+    fn surviving_the_last_wave_wins_the_run() {
+        let mut app = run();
+        for number in 1..WAVES {
+            assert_eq!(wave(&app).number, number);
+            end_wave(&mut app);
+            assert_eq!(phase(&app), Phase::Break);
+            enter(&mut app, Phase::Fighting);
+        }
+        end_wave(&mut app);
+        assert_eq!(phase(&app), Phase::Won);
+    }
+
+    #[test]
+    fn dying_as_the_countdown_ends_loses_the_run() {
+        let mut app = run();
+        app.add_systems(
+            Update,
+            (|player: Single<Entity, With<Player>>, mut commands: Commands| {
+                commands.trigger(Hit {
+                    entity: *player,
+                    damage: f32::MAX,
+                });
+            })
+            .in_set(Step::Collide),
+        );
+        nearly_end_wave(&mut app);
+        run_frames(&mut app, 2);
+        assert!(wave(&app).countdown.is_finished());
+        assert_eq!(phase(&app), Phase::Lost);
+    }
+
+    #[test]
+    fn a_pause_stops_the_countdown() {
+        let mut app = run();
+        run_frames(&mut app, 5);
+        app.world_mut()
+            .resource_mut::<NextState<Pause>>()
+            .set(Pause::Paused);
+        let before = wave(&app).countdown.remaining();
+        run_frames(&mut app, 20);
+        assert_eq!(wave(&app).countdown.remaining(), before);
+        app.world_mut()
+            .resource_mut::<NextState<Pause>>()
+            .set(Pause::Running);
+        run_frames(&mut app, 1);
+        assert!(wave(&app).countdown.remaining() < before);
+    }
+
+    #[test]
+    fn a_restarted_run_begins_at_wave_one() {
+        for over in [Phase::Lost, Phase::Won] {
+            let mut app = run();
+            end_wave(&mut app);
+            enter(&mut app, Phase::Fighting);
+            assert_eq!(wave(&app).number, 2);
+            enter(&mut app, over);
+            app.world_mut()
+                .resource_mut::<NextState<Screen>>()
+                .set(Screen::Gameplay);
+            enter(&mut app, Phase::Fighting);
+            assert_eq!(readout(&mut app), "Wave 1/10   30 s");
+        }
     }
 
     #[test]

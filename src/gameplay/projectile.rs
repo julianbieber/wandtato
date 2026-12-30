@@ -3,12 +3,11 @@
 use bevy::prelude::*;
 
 use super::{
-    Step,
+    Phase, Step,
     arena::ARENA_SIZE,
     combat::{Hit, Radius, touching},
     enemy::Enemy,
 };
-use crate::screens::Screen;
 
 pub struct ProjectilePlugin;
 
@@ -31,10 +30,10 @@ pub struct Projectile {
 }
 
 /// A complete projectile to spawn at `position`, lasting until it hits an enemy,
-/// leaves the arena or the run is left.
+/// leaves the arena or the fight ends.
 pub fn projectile(projectile: Projectile, radius: f32, position: Vec2) -> impl Bundle {
     (
-        DespawnOnExit(Screen::Gameplay),
+        DespawnOnExit(Phase::Fighting),
         projectile,
         Radius(radius),
         Sprite::from_color(Color::srgb(1.0, 0.9, 0.4), Vec2::splat(2.0 * radius)),

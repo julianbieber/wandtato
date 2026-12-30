@@ -5,11 +5,10 @@ use std::time::Duration;
 use bevy::prelude::*;
 
 use super::{
-    Step,
+    Phase, Step,
     combat::{Health, Hit, Killed, Radius, touching},
     player::Player,
 };
-use crate::screens::Screen;
 
 const RADIUS: f32 = 12.0;
 const BITE_PAUSE: Duration = Duration::from_millis(500);
@@ -36,13 +35,13 @@ pub struct Enemy {
 #[derive(Component)]
 struct BitePause(Timer);
 
-/// A complete enemy to spawn at `position`, lasting until it is killed or the run is
-/// left.
+/// A complete enemy to spawn at `position`, lasting until it is killed or the fight
+/// ends.
 pub fn enemy(enemy: Enemy, health: f32, position: Vec2) -> impl Bundle {
     let mut pause = Timer::new(BITE_PAUSE, TimerMode::Once);
     pause.finish();
     (
-        DespawnOnExit(Screen::Gameplay),
+        DespawnOnExit(Phase::Fighting),
         enemy,
         Health::full(health),
         Radius(RADIUS),
