@@ -1,6 +1,7 @@
 //! The screens outside gameplay, and the example tooltips they show.
 
 use bevy::{
+    camera::ScalingMode,
     feathers::{
         controls::FeathersButton,
         theme::{ThemeBackgroundColor, ThemedText},
@@ -63,7 +64,16 @@ impl Plugin for MainScreenPlugin {
 }
 
 fn setup_camera(mut commands: Commands) {
-    commands.spawn(Camera2d);
+    commands.spawn((
+        Camera2d,
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::AutoMin {
+                min_width: 1280.0,
+                min_height: 720.0,
+            },
+            ..OrthographicProjection::default_2d()
+        }),
+    ));
 }
 
 fn setup_ui(mut commands: Commands) {
