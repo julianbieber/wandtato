@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use super::{
     Phase, Step,
     combat::{Killed, Radius, touching},
+    debug_start::DebugStart,
     enemy::Enemy,
     hud::Hud,
     player::{Player, Stats},
@@ -22,15 +23,16 @@ pub struct GoldPlugin;
 impl Plugin for GoldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Gold>()
+            .init_resource::<DebugStart>()
             .add_observer(drop_gold)
             .add_observer(show_gold)
-            .add_systems(OnEnter(Screen::Gameplay), empty_purse)
+            .add_systems(OnEnter(Screen::Gameplay), fill_purse)
             .add_systems(Update, (pick_up.in_set(Step::Collide), update_gold_readout));
     }
 }
 
-/// How much gold the player holds. Kept for the whole run, and back to zero when a
-/// new run starts.
+/// How much gold the player holds. Kept for the whole run, and back to what
+/// [`DebugStart`] says when a new run starts.
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Gold(pub u32);
 
@@ -40,8 +42,8 @@ struct GoldPiece;
 #[derive(Component)]
 struct GoldReadout;
 
-fn empty_purse(mut gold: ResMut<Gold>) {
-    *gold = Gold::default();
+fn fill_purse(start: Res<DebugStart>, mut gold: ResMut<Gold>) {
+    *gold = Gold(start.gold);
 }
 
 fn drop_gold(killed: On<Killed>, enemies: Query<&Transform, With<Enemy>>, mut commands: Commands) {
