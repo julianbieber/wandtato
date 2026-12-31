@@ -15,10 +15,10 @@ mod hud;
 mod items;
 mod light;
 mod looks;
+mod matter;
 mod menus;
 mod player;
 mod projectile;
-mod remains;
 mod shop;
 mod spell;
 mod wand;
@@ -59,7 +59,7 @@ impl Plugin for GameplayPlugin {
             light::LightPlugin,
             dread::DreadPlugin,
             looks::LooksPlugin,
-            remains::RemainsPlugin,
+            matter::MatterPlugin,
         ))
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
     }

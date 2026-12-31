@@ -54,6 +54,13 @@ lantern. What the player casts burns: a Spark is a small comet, a Bomb an iron b
 lit fuse. What hurts the player from afar is a green eyeball, and nothing else that flies
 is green. Gold is a coin with a skull that glints in the dark.
 
+Everything that is hit or blown up comes loose as matter: small square grains of blood,
+earth, stone chips and embers, after Noita's falling sand, but thrown around instead of
+falling, since the game is seen from above. Grains fly, slide, bounce off the edge and
+heap up where they stop. They lie in the dark like the ground until the wave ends, so the
+ground shows where the fighting was. Embers glow until they are ash. Matter changes no
+rule and must not hide bodies, shots, gold or numbers.
+
 ## Audio
 
 None to begin with.

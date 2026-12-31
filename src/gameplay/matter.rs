@@ -1,0 +1,580 @@
+//! Loose matter: small grains that are thrown about, slide, come to rest and pile up on
+//! the ground until the fight ends. Changes nothing about how a fight goes.
+
+mod drawing;
+mod lying;
+mod throwing;
+
+use std::f32::consts::TAU;
+
+use bevy::prelude::*;
+
+use super::{Phase, Step, arena::clamp_to_arena};
+use lying::Lying;
+
+const MOST_IN_THE_AIR: usize = 6000;
+const MOST_AT_REST: usize = 40_000;
+
+const GRAVITY: f32 = 520.0;
+const LEAST_HOP: f32 = 25.0;
+const KEPT_ON_TOUCHDOWN: f32 = 0.75;
+const KEPT_ON_BOUNCE: f32 = 0.55;
+const SLOWEST: f32 = 6.0;
+const COOLING_TIME: f32 = 4.0;
+const COOLEST_THROWN: f32 = 0.35;
+
+const CLOD_SIZE: f32 = 4.0;
+const LOOSENESS: f32 = 0.13;
+
+/// Throws matter where bodies are hit and killed, shots explode and shots end at the
+/// edge of the arena. Needs a renderer and [`LightPlugin`].
+///
+/// [`LightPlugin`]: super::light::LightPlugin
+pub struct MatterPlugin;
+
+impl Plugin for MatterPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((move_grains, throwing::listen, drawing::draw));
+    }
+}
+
+fn move_grains(app: &mut App) {
+    app.init_resource::<Grains>()
+        .add_systems(
+            Update,
+            (|time: Res<Time>, mut grains: ResMut<Grains>| grains.pass(time.delta_secs()))
+                .in_set(Step::Move),
+        )
+        .add_systems(OnExit(Phase::Fighting), |mut grains: ResMut<Grains>| {
+            grains.clear()
+        });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Matter {
+    Blood,
+    Ember,
+    Ash,
+    Earth,
+    Chip,
+}
+
+struct Traits {
+    color: Srgba,
+    weight: f32,
+    grip: f32,
+    spring: f32,
+    steepest: usize,
+    clod: usize,
+}
+
+impl Matter {
+    const ALL: [Self; 5] = [Self::Blood, Self::Ember, Self::Ash, Self::Earth, Self::Chip];
+
+    fn traits(self) -> Traits {
+        match self {
+            Self::Blood => Traits {
+                color: Srgba::rgb(0.72, 0.05, 0.04),
+                weight: 1.0,
+                grip: 420.0,
+                spring: 0.0,
+                steepest: 1,
+                clod: 6,
+            },
+            Self::Ember | Self::Ash => Traits {
+                color: Srgba::rgb(0.2, 0.19, 0.19),
+                weight: 0.6,
+                grip: 170.0,
+                spring: 0.35,
+                steepest: 1,
+                clod: 1,
+            },
+            Self::Earth => Traits {
+                color: Srgba::rgb(0.6, 0.45, 0.3),
+                weight: 1.3,
+                grip: 380.0,
+                spring: 0.15,
+                steepest: 2,
+                clod: 14,
+            },
+            Self::Chip => Traits {
+                color: Srgba::rgb(0.68, 0.67, 0.66),
+                weight: 1.8,
+                grip: 230.0,
+                spring: 0.5,
+                steepest: 3,
+                clod: 1,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Grain {
+    matter: Matter,
+    shade: u8,
+}
+
+struct Flying {
+    grain: Grain,
+    at: Vec2,
+    velocity: Vec2,
+    height: f32,
+    rise: f32,
+    heat: f32,
+}
+
+impl Flying {
+    fn is_up(&self) -> bool {
+        self.height > 0.0 || self.rise > 0.0
+    }
+
+    fn pass(&mut self, seconds: f32) {
+        let traits = self.grain.matter.traits();
+        if self.is_up() {
+            self.velocity *= (-seconds / traits.weight).exp();
+            self.rise -= GRAVITY * seconds;
+            self.height += self.rise * seconds;
+            if self.height <= 0.0 {
+                self.touch_down(traits.spring);
+            }
+        } else {
+            let speed = self.velocity.length();
+            self.velocity *= (1.0 - traits.grip * seconds / speed.max(f32::EPSILON)).max(0.0);
+        }
+        self.at += self.velocity * seconds;
+        self.stay_inside();
+        self.cool(seconds);
+    }
+
+    fn touch_down(&mut self, spring: f32) {
+        self.height = 0.0;
+        self.velocity *= KEPT_ON_TOUCHDOWN;
+        let hop = -self.rise * spring;
+        self.rise = if hop > LEAST_HOP { hop } else { 0.0 };
+    }
+
+    fn stay_inside(&mut self) {
+        let inside = clamp_to_arena(self.at, lying::CELL / 2.0);
+        if let Some(back) = (inside - self.at).try_normalize() {
+            self.at = inside;
+            if self.velocity.dot(back) < 0.0 {
+                self.velocity = self.velocity.reflect(back) * KEPT_ON_BOUNCE;
+            }
+        }
+    }
+
+    fn cool(&mut self, seconds: f32) {
+        self.heat -= seconds / COOLING_TIME;
+        if self.grain.matter == Matter::Ember && self.heat <= 0.0 {
+            self.grain.matter = Matter::Ash;
+        }
+    }
+
+    fn rests(&self) -> bool {
+        !self.is_up() && self.velocity.length_squared() < SLOWEST * SLOWEST
+    }
+}
+
+struct Glowing {
+    cell: IVec2,
+    heat: f32,
+}
+
+struct Throw {
+    matter: Matter,
+    count: usize,
+    from: Vec2,
+    within: f32,
+    push: Vec2,
+    outward: f32,
+    scatter: f32,
+    rise: f32,
+}
+
+#[derive(Resource, Default)]
+struct Grains {
+    flying: Vec<Flying>,
+    glowing: Vec<Glowing>,
+    lying: Lying,
+    dice: Dice,
+}
+
+impl Grains {
+    fn throw(&mut self, throw: Throw) {
+        let Throw { matter, from, .. } = throw;
+        let room = MOST_IN_THE_AIR.saturating_sub(self.flying.len());
+        let Traits { weight, clod, .. } = matter.traits();
+        let ease = weight.sqrt().recip();
+        let mut left = throw.count.min(room);
+        while left > 0 {
+            let off = self.dice.in_circle();
+            let at = from + off * throw.within;
+            let velocity = throw.push * self.dice.between(0.15, 1.0)
+                + off.normalize_or_zero() * throw.outward * self.dice.between(0.45, 1.0)
+                + self.dice.in_circle() * throw.scatter;
+            let rise = throw.rise * self.dice.between(0.3, 1.0);
+            let together = left.min(1 + self.dice.next() as usize % (2 * clod - 1));
+            left -= together;
+            for _ in 0..together {
+                let loose = 1.0 + LOOSENESS * self.dice.between(-1.0, 1.0);
+                let aside = self.dice.in_circle() * velocity.length() * LOOSENESS / 2.0;
+                self.flying.push(Flying {
+                    grain: Grain {
+                        matter,
+                        shade: self.dice.byte(),
+                    },
+                    at: clamp_to_arena(at + self.dice.in_circle() * CLOD_SIZE, lying::CELL / 2.0),
+                    velocity: (velocity * loose + aside) * ease,
+                    height: 0.0,
+                    rise: rise * loose * ease,
+                    heat: self.dice.between(COOLEST_THROWN, 1.0),
+                });
+            }
+        }
+    }
+
+    fn pass(&mut self, seconds: f32) {
+        let Self {
+            flying,
+            glowing,
+            lying,
+            ..
+        } = self;
+        flying.retain_mut(|flying| {
+            let heading = flying.velocity.normalize_or(Vec2::X);
+            flying.pass(seconds);
+            if !flying.rests() {
+                return true;
+            }
+            let cell = lying.rest(flying.grain, flying.at, heading);
+            if flying.grain.matter == Matter::Ember
+                && let Some(cell) = cell
+            {
+                let heat = flying.heat;
+                glowing.push(Glowing { cell, heat });
+            }
+            false
+        });
+        glowing.retain_mut(|ember| {
+            ember.heat -= seconds / COOLING_TIME;
+            if ember.heat <= 0.0 {
+                lying.turn_to_ash(ember.cell);
+            }
+            ember.heat > 0.0
+        });
+        while lying.count() > MOST_AT_REST {
+            lying.remove_oldest();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.flying.clear();
+        self.glowing.clear();
+        self.lying.clear();
+    }
+}
+
+struct Dice(u32);
+
+impl Default for Dice {
+    fn default() -> Self {
+        Self(0x9e37_79b9)
+    }
+}
+
+impl Dice {
+    fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        self.0
+    }
+
+    fn byte(&mut self) -> u8 {
+        (self.next() >> 24) as u8
+    }
+
+    fn between(&mut self, least: f32, most: f32) -> f32 {
+        least + (most - least) * (self.next() >> 8) as f32 / (1 << 24) as f32
+    }
+
+    fn in_circle(&mut self) -> Vec2 {
+        let angle = self.between(0.0, TAU);
+        Vec2::from_angle(angle) * self.between(0.0, 1.0).sqrt()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gameplay::{
+        Pause,
+        arena::ARENA_SIZE,
+        bolt::{BoltPlugin, bolt},
+        combat::{CombatPlugin, Hit},
+        enemy::{Enemy, EnemyPlugin, Kind, enemy_of_kind},
+        player::{Player, PlayerPlugin},
+        projectile::{ProjectilePlugin, release},
+        spell::{Spell, next_cast},
+        testing::{playing, run_frames},
+    };
+
+    const AT: Vec2 = Vec2::new(300.0, 100.0);
+    const FRAME: f32 = 1.0 / 60.0;
+
+    fn fight() -> App {
+        playing((
+            CombatPlugin,
+            EnemyPlugin,
+            ProjectilePlugin,
+            BoltPlugin,
+            move_grains,
+            throwing::listen,
+        ))
+    }
+
+    fn grains(app: &App) -> &Grains {
+        app.world().resource::<Grains>()
+    }
+
+    fn enemy_at(app: &mut App, kind: Kind, health: f32, position: Vec2) -> Entity {
+        let still = Enemy {
+            speed: 0.0,
+            damage: 0.0,
+        };
+        app.world_mut()
+            .spawn(enemy_of_kind(kind, still, health, position))
+            .id()
+    }
+
+    fn hit(app: &mut App, entity: Entity, damage: f32) {
+        app.world_mut().trigger(Hit { entity, damage });
+        app.world_mut().flush();
+    }
+
+    fn shoot(app: &mut App, spell: Spell, from: Vec2, direction: Vec2) {
+        let cast = next_cast(&[Some(spell)], 0).unwrap();
+        release(cast.shots, from, direction, &mut app.world_mut().commands());
+        run_frames(app, 1);
+    }
+
+    fn flying(app: &App, matter: Matter) -> Vec<&Flying> {
+        let flying = grains(app).flying.iter();
+        flying.filter(|it| it.grain.matter == matter).collect()
+    }
+
+    fn drift(flying: &[&Flying]) -> Vec2 {
+        flying.iter().map(|it| it.velocity).sum::<Vec2>() / flying.len() as f32
+    }
+
+    fn thrown(matter: Matter, count: usize, from: Vec2) -> Grains {
+        let mut grains = Grains::default();
+        grains.throw(Throw {
+            matter,
+            count,
+            from,
+            within: 10.0,
+            push: Vec2::ZERO,
+            outward: 250.0,
+            scatter: 50.0,
+            rise: 100.0,
+        });
+        grains
+    }
+
+    fn settle(grains: &mut Grains) {
+        for _ in 0..600 {
+            grains.pass(FRAME);
+        }
+        assert!(grains.flying.is_empty());
+    }
+
+    fn set<S: States + bevy::state::state::FreelyMutableState>(app: &mut App, state: S) {
+        app.world_mut().resource_mut::<NextState<S>>().set(state);
+        run_frames(app, 1);
+    }
+
+    #[test]
+    fn a_hit_throws_blood_away_from_the_shot() {
+        for direction in [Vec2::X, Vec2::NEG_Y, Vec2::new(-0.6, 0.8)] {
+            let mut app = fight();
+            enemy_at(&mut app, Kind::Grunt, 100.0, AT);
+            shoot(&mut app, Spell::Spark, AT - 72.0 * direction, direction);
+            let blood = flying(&app, Matter::Blood);
+            assert!(blood.len() > 10);
+            assert!(
+                drift(&blood).normalize().dot(direction) > 0.8,
+                "{direction}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_harder_hit_throws_more_blood_and_a_kill_more_still() {
+        let blood = |damage| {
+            let mut app = fight();
+            let enemy = enemy_at(&mut app, Kind::Grunt, 30.0, AT);
+            hit(&mut app, enemy, damage);
+            flying(&app, Matter::Blood).len()
+        };
+        assert!(blood(5.0) > 0);
+        assert!(blood(20.0) > blood(5.0));
+        assert!(blood(30.0) > 2 * blood(20.0));
+    }
+
+    #[test]
+    fn a_larger_body_bursts_into_more() {
+        let blood = |kind| {
+            let mut app = fight();
+            let enemy = enemy_at(&mut app, kind, 1.0, AT);
+            hit(&mut app, enemy, 10.0);
+            flying(&app, Matter::Blood).len()
+        };
+        assert!(blood(Kind::Runner) < blood(Kind::Grunt));
+        assert!(blood(Kind::Grunt) < blood(Kind::Brute));
+    }
+
+    #[test]
+    fn a_bolt_throws_the_players_blood_onwards() {
+        let mut app = playing((
+            CombatPlugin,
+            PlayerPlugin,
+            BoltPlugin,
+            move_grains,
+            throwing::listen,
+        ));
+        app.world_mut()
+            .spawn(bolt(10.0, Vec2::new(-30.0, 0.0), Vec2::ZERO));
+        run_frames(&mut app, 1);
+        let mut players = app.world_mut().query_filtered::<(), With<Player>>();
+        assert_eq!(players.iter(app.world()).count(), 1);
+        assert!(drift(&flying(&app, Matter::Blood)).x > 50.0);
+    }
+
+    #[test]
+    fn a_bomb_throws_earth_chips_and_embers_outward_on_all_sides() {
+        let mut app = fight();
+        enemy_at(&mut app, Kind::Grunt, 100.0, AT);
+        shoot(&mut app, Spell::Bomb, AT - 15.0 * Vec2::X, Vec2::X);
+        for matter in [Matter::Earth, Matter::Chip, Matter::Ember] {
+            let thrown = flying(&app, matter);
+            let centre = thrown.iter().map(|it| it.at).sum::<Vec2>() / thrown.len() as f32;
+            let outward = |it: &&&Flying| it.velocity.dot(it.at - centre) > 0.0;
+            assert!(thrown.iter().filter(outward).count() * 10 > thrown.len() * 9);
+            for side in [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y] {
+                assert!(thrown.iter().any(|it| it.velocity.dot(side) > 100.0));
+            }
+        }
+    }
+
+    #[test]
+    fn what_ends_at_the_edge_throws_chips_back() {
+        let edge = Vec2::new(ARENA_SIZE.x / 2.0, 0.0);
+        let mut app = fight();
+        shoot(&mut app, Spell::Spark, edge - 10.0 * Vec2::X, Vec2::X);
+        run_frames(&mut app, 1);
+        let from_spark = flying(&app, Matter::Chip);
+        assert!(!from_spark.is_empty());
+        assert!(drift(&from_spark).x < -50.0);
+
+        let mut app = fight();
+        app.world_mut().spawn(bolt(1.0, edge - Vec2::X, edge));
+        run_frames(&mut app, 2);
+        assert!(!flying(&app, Matter::Chip).is_empty());
+    }
+
+    #[test]
+    fn a_shot_that_ends_in_a_body_throws_no_chips() {
+        let mut app = fight();
+        enemy_at(&mut app, Kind::Grunt, 100.0, AT);
+        shoot(&mut app, Spell::Spark, AT - 60.0 * Vec2::X, Vec2::X);
+        assert!(!flying(&app, Matter::Blood).is_empty());
+        assert!(flying(&app, Matter::Chip).is_empty());
+    }
+
+    #[test]
+    fn thrown_grains_slide_to_a_stop_around_where_they_came_from() {
+        for matter in Matter::ALL {
+            let mut grains = thrown(matter, 2000, AT);
+            settle(&mut grains);
+            let cells: Vec<Vec2> = grains.lying.cells().map(lying::centre_of).collect();
+            assert_eq!(cells.len(), 2000);
+            let mean = cells.iter().sum::<Vec2>() / cells.len() as f32;
+            assert!(mean.distance(AT) < 12.0, "{matter:?} {mean}");
+            let near = cells.iter().filter(|at| at.distance(AT) < 20.0).count();
+            assert!(near < cells.len() / 4, "{matter:?} {near}");
+        }
+    }
+
+    #[test]
+    fn grains_bounce_off_the_edge_and_never_lie_beyond_it() {
+        let corner = ARENA_SIZE / 2.0;
+        let mut grains = thrown(Matter::Chip, 2000, corner - 5.0);
+        for _ in 0..600 {
+            grains.pass(FRAME);
+            let inside = |at: Vec2| at.abs().cmple(corner).all();
+            assert!(grains.flying.iter().all(|it| inside(it.at)));
+        }
+        let cells: Vec<Vec2> = grains.lying.cells().map(lying::centre_of).collect();
+        assert_eq!(cells.len(), 2000);
+        assert!(cells.iter().all(|at| at.abs().cmplt(corner).all()));
+        assert!(cells.iter().any(|at| at.distance(corner) > 60.0));
+    }
+
+    #[test]
+    fn embers_glow_where_they_come_to_rest_and_cool_to_ash() {
+        let mut grains = thrown(Matter::Ember, 200, AT);
+        let lie = |grains: &Grains, matter| {
+            let mut tops = grains.lying.cells().map(|cell| grains.lying.column(cell));
+            tops.any(|column| column.top().is_some_and(|it| it.matter == matter))
+        };
+        while !grains.flying.is_empty() {
+            grains.pass(FRAME);
+        }
+        assert!(!grains.glowing.is_empty());
+        assert!(lie(&grains, Matter::Ember));
+        for _ in 0..(COOLING_TIME / FRAME) as usize {
+            grains.pass(FRAME);
+        }
+        assert!(grains.glowing.is_empty());
+        assert!(!lie(&grains, Matter::Ember));
+        assert!(lie(&grains, Matter::Ash));
+    }
+
+    #[test]
+    fn beyond_the_limit_the_oldest_at_rest_go_first() {
+        let mut grains = thrown(Matter::Blood, 1000, -AT);
+        settle(&mut grains);
+        while grains.lying.count() < MOST_AT_REST {
+            let more = thrown(Matter::Earth, MOST_IN_THE_AIR, AT);
+            grains.flying.extend(more.flying);
+            settle(&mut grains);
+        }
+        assert_eq!(grains.lying.count(), MOST_AT_REST);
+        assert!(grains.lying.cells().all(|cell| cell.x > 0));
+    }
+
+    #[test]
+    fn matter_stands_still_while_paused_and_is_gone_when_the_fight_ends() {
+        for end in [Phase::Break, Phase::Won, Phase::Lost] {
+            let mut app = fight();
+            let enemy = enemy_at(&mut app, Kind::Grunt, 1.0, AT);
+            hit(&mut app, enemy, 10.0);
+            set(&mut app, Pause::Paused);
+            let places =
+                |app: &App| -> Vec<Vec2> { grains(app).flying.iter().map(|it| it.at).collect() };
+            let before = places(&app);
+            run_frames(&mut app, 5);
+            assert!(!before.is_empty());
+            assert_eq!(places(&app), before);
+
+            set(&mut app, Pause::Running);
+            run_frames(&mut app, 50);
+            assert!(grains(&app).lying.count() > 0);
+            set(&mut app, end);
+            assert!(grains(&app).flying.is_empty());
+            assert_eq!(grains(&app).lying.count(), 0, "{end:?}");
+        }
+    }
+}
