@@ -559,6 +559,7 @@ mod tests {
         let behind_player = enemy(&mut app, Kind::Runner, 0.0, Vec2::ZERO);
         let behind_brute = enemy(&mut app, Kind::Grunt, 0.0, FAR);
         let brute = enemy(&mut app, Kind::Brute, 0.0, FAR);
+        app.world_mut().entity_mut(brute).remove::<Enemy>();
         assert_eq!(open_eyes(&mut app, behind_player), 0);
         assert_eq!(open_eyes(&mut app, behind_brute), 0);
         assert_eq!(open_eyes(&mut app, brute), 2);
