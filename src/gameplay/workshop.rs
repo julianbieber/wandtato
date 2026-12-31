@@ -19,7 +19,7 @@ use super::{
     items::Item,
     menus::{leave, panel},
     player::{Player, Stats},
-    shop::{Shop, WandOffer},
+    shop::{Shop, WandOffer, resale_value, sell_spell},
     spell::Spell,
     wand::Wand,
 };
@@ -27,6 +27,11 @@ use crate::tooltip::{Tooltip, TooltipContent};
 
 const SLOT_WIDTH: f32 = 72.0;
 const SLOT_HEIGHT: f32 = 52.0;
+const CARRIED: i32 = 1;
+const ABOVE_CARRIED: i32 = CARRIED + 1;
+const SELL_BACKGROUND: Color = Color::srgb(0.14, 0.11, 0.04);
+const SELL_BORDER: Color = Color::srgb(0.5, 0.4, 0.15);
+const SELL_BORDER_READY: Color = Color::srgb(1.0, 0.85, 0.3);
 
 pub struct WorkshopPlugin;
 
@@ -47,6 +52,7 @@ fn add_rows(app: &mut App) {
                 fill_offers,
                 update_stats_readout,
                 update_reroll_button,
+                update_sell_area,
             )
                 .run_if(in_state(Phase::Break)),
         );
@@ -96,7 +102,16 @@ struct Card {
 }
 
 #[derive(Component)]
-struct SpellTile;
+struct SpellTile(Spell);
+
+#[derive(Component)]
+struct Carried;
+
+#[derive(Component)]
+struct SellArea;
+
+#[derive(Component)]
+struct SellLabel;
 
 fn show_workshop(mut commands: Commands) {
     commands.spawn_scene(bsn! {
@@ -205,6 +220,36 @@ fn lay_out_bag(row: On<Add<BagRow>>, bag: Res<Bag>, mut commands: Commands) {
     for index in 0..bag.places().len() {
         spawn_slot(&mut commands, row.entity, Slot::Bag(index));
     }
+    spawn_sell_area(&mut commands, row.entity);
+}
+
+fn spawn_sell_area(commands: &mut Commands, row: Entity) {
+    commands
+        .spawn((
+            SellArea,
+            Node {
+                flex_grow: 1.0,
+                height: px(SLOT_HEIGHT),
+                border: px(2).all(),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BorderColor::all(SELL_BORDER),
+            BackgroundColor(SELL_BACKGROUND),
+            ChildOf(row),
+            children![(
+                SellLabel,
+                card_text("", 14.0, Color::WHITE),
+                Node {
+                    padding: px(4).all(),
+                    ..default()
+                },
+                BackgroundColor(SELL_BACKGROUND),
+                GlobalZIndex(ABOVE_CARRIED),
+            )],
+        ))
+        .observe(drop_for_sale);
 }
 
 fn spawn_slot(commands: &mut Commands, row: Entity, slot: Slot) {
@@ -400,6 +445,25 @@ fn update_reroll_button(
     }
 }
 
+fn update_sell_area(
+    carried: Query<&SpellTile, With<Carried>>,
+    mut label: Single<&mut Text, With<SellLabel>>,
+    mut border: Single<&mut BorderColor, With<SellArea>>,
+) {
+    let (text, color) = match carried.iter().next() {
+        Some(&SpellTile(spell)) => (
+            format!("Sell {} for {} gold", spell.name(), resale_value(spell)),
+            SELL_BORDER_READY,
+        ),
+        None => (
+            "Sell a spell here for half its price".to_owned(),
+            SELL_BORDER,
+        ),
+    };
+    label.set_if_neq(Text(text));
+    border.set_if_neq(BorderColor::all(color));
+}
+
 fn card_text(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
         Text::new(text),
@@ -414,7 +478,7 @@ fn card_text(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
 
 fn spell_tile(spell: Spell) -> impl Bundle {
     (
-        SpellTile,
+        SpellTile(spell),
         spell_tooltip(spell),
         Node {
             width: percent(100),
@@ -452,7 +516,7 @@ fn tile_color(spell: Spell) -> Color {
 fn lift_spell(start: On<PointerDragStart>, mut commands: Commands) {
     commands
         .entity(start.entity)
-        .insert((Pickable::IGNORE, GlobalZIndex(1)));
+        .insert((Carried, Pickable::IGNORE, GlobalZIndex(CARRIED)));
 }
 
 fn carry_spell(drag: On<PointerDrag>, mut tiles: Query<&mut UiTransform>) {
@@ -463,7 +527,7 @@ fn carry_spell(drag: On<PointerDrag>, mut tiles: Query<&mut UiTransform>) {
 
 fn let_go_of_spell(end: On<PointerDragEnd>, mut commands: Commands) {
     if let Ok(mut tile) = commands.get_entity(end.entity) {
-        tile.try_remove::<(Pickable, GlobalZIndex)>()
+        tile.try_remove::<(Carried, Pickable, GlobalZIndex)>()
             .try_insert(UiTransform::default());
     }
 }
@@ -479,18 +543,44 @@ fn drop_spell(
         .get(drop.dropped)
         .and_then(|tile| slots.get(tile.parent()));
     if let (Ok(&from), Ok(&to)) = (from, slots.get(drop.entity)) {
-        let mut put = |slot, spell| match slot {
-            Slot::Wand(wand, index) => wands
-                .get_mut(wand)
-                .ok()
-                .and_then(|mut wand| wand.put(index, spell)),
-            Slot::Bag(index) => bag.put(index, spell),
-        };
-        let moved = put(from, None);
-        let displaced = put(to, moved);
+        let moved = put(from, None, &mut wands, &mut bag);
+        let displaced = put(to, moved, &mut wands, &mut bag);
         if from != to {
-            put(from, displaced);
+            put(from, displaced, &mut wands, &mut bag);
         }
+    }
+}
+
+fn drop_for_sale(
+    drop: On<PointerDragDrop>,
+    slots: Query<&Slot>,
+    tiles: Query<&ChildOf, With<SpellTile>>,
+    mut wands: Query<&mut Wand>,
+    mut bag: ResMut<Bag>,
+    mut gold: ResMut<Gold>,
+) {
+    let from = tiles
+        .get(drop.dropped)
+        .and_then(|tile| slots.get(tile.parent()));
+    if let Ok(&from) = from
+        && let Some(spell) = put(from, None, &mut wands, &mut bag)
+    {
+        sell_spell(spell, &mut gold);
+    }
+}
+
+fn put(
+    slot: Slot,
+    spell: Option<Spell>,
+    wands: &mut Query<&mut Wand>,
+    bag: &mut ResMut<Bag>,
+) -> Option<Spell> {
+    match slot {
+        Slot::Wand(wand, index) => wands
+            .get_mut(wand)
+            .ok()
+            .and_then(|mut wand| wand.put(index, spell)),
+        Slot::Bag(index) => bag.put(index, spell),
     }
 }
 
@@ -644,8 +734,30 @@ mod tests {
     }
 
     fn drag(app: &mut App, from: Slot, to: Slot) {
+        let to = entity_of(app, to);
+        drag_onto(app, from, to);
+    }
+
+    fn sell(app: &mut App, from: Slot) {
+        let area = app
+            .world_mut()
+            .query_filtered::<Entity, With<SellArea>>()
+            .single(app.world())
+            .unwrap();
+        drag_onto(app, from, area);
+    }
+
+    fn sell_label(app: &mut App) -> String {
+        app.world_mut()
+            .query_filtered::<&Text, With<SellLabel>>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone()
+    }
+
+    fn drag_onto(app: &mut App, from: Slot, entity: Entity) {
         let from = entity_of(app, from);
-        let entity = entity_of(app, to);
         let dropped = app.world().get::<Children>(from).unwrap()[0];
         app.world_mut().trigger(PointerDragDrop {
             entity,
@@ -782,6 +894,78 @@ mod tests {
         let before = wand_slots(&mut app);
         drag(&mut app, Slot::Wand(wand, 0), Slot::Wand(wand, 0));
         assert_eq!(wand_slots(&mut app), before);
+    }
+
+    #[test]
+    fn selling_a_bomb_from_a_full_bag_pays_six_gold_and_lets_the_next_spell_be_bought() {
+        let mut app = at_the_workshop();
+        for place in 0..6 {
+            app.world_mut()
+                .resource_mut::<Bag>()
+                .put(place, Some(Spell::Bomb));
+        }
+        app.insert_resource(Gold(10));
+        run_frames(&mut app, 1);
+        click(&mut app, Offer::Spell(0));
+        assert_eq!(*app.world().resource::<Gold>(), Gold(10));
+
+        sell(&mut app, Slot::Bag(4));
+        assert_eq!(*app.world().resource::<Gold>(), Gold(16));
+        assert_eq!(app.world().resource::<Bag>().free_place(), Some(4));
+
+        let offered = app.world().resource::<Shop>().spells()[0];
+        click(&mut app, Offer::Spell(0));
+        assert_eq!(app.world().resource::<Bag>().places()[4], offered);
+    }
+
+    #[test]
+    fn every_spell_of_a_wand_can_be_sold_the_last_one_included() {
+        let mut app = at_the_workshop();
+        let wand = wand(&mut app, 0);
+        let mut worth = 0;
+        for (index, spell) in wand_slots(&mut app).into_iter().enumerate() {
+            if let Some(spell) = spell {
+                sell(&mut app, Slot::Wand(wand, index));
+                worth += spell.price() / 2;
+            }
+        }
+        assert!(wand_slots(&mut app).iter().all(Option::is_none));
+        assert!(shown(&mut app).iter().all(Option::is_none));
+        assert_eq!(*app.world().resource::<Gold>(), Gold(worth));
+    }
+
+    #[test]
+    fn the_sell_area_names_the_price_of_a_spell_only_while_it_is_dragged() {
+        let mut app = at_the_workshop();
+        app.world_mut()
+            .resource_mut::<Bag>()
+            .put(0, Some(Spell::Bomb));
+        run_frames(&mut app, 1);
+        let idle = sell_label(&mut app);
+        assert_eq!(idle, "Sell a spell here for half its price");
+
+        let slot = entity_of(&mut app, Slot::Bag(0));
+        let entity = app.world().get::<Children>(slot).unwrap()[0];
+        app.world_mut().trigger(PointerDragStart {
+            entity,
+            pointer: mouse(),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        });
+        run_frames(&mut app, 1);
+        assert_eq!(sell_label(&mut app), "Sell Bomb for 6 gold");
+
+        app.world_mut().trigger(PointerDragEnd {
+            entity,
+            pointer: mouse(),
+            button: PointerButton::Primary,
+            distance: Vec2::ZERO,
+        });
+        run_frames(&mut app, 1);
+        assert_eq!(sell_label(&mut app), idle);
+        let bag = app.world().resource::<Bag>();
+        assert_eq!(bag.places()[0], Some(Spell::Bomb));
+        assert_eq!(*app.world().resource::<Gold>(), Gold(0));
     }
 
     #[test]
