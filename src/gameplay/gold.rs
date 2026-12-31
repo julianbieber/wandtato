@@ -9,7 +9,7 @@ use super::{
     combat::{Killed, Radius, touching},
     debug_start::DebugStart,
     enemy::Enemy,
-    hud::Hud,
+    hud::GoldReadout,
     player::{Player, Stats},
 };
 use crate::screens::Screen;
@@ -25,7 +25,6 @@ impl Plugin for GoldPlugin {
         app.init_resource::<Gold>()
             .init_resource::<DebugStart>()
             .add_observer(drop_gold)
-            .add_observer(show_gold)
             .add_systems(OnEnter(Screen::Gameplay), fill_purse)
             .add_systems(Update, (pick_up.in_set(Step::Collide), update_gold_readout));
     }
@@ -38,9 +37,6 @@ pub struct Gold(pub u32);
 
 #[derive(Component)]
 pub struct GoldPiece;
-
-#[derive(Component)]
-struct GoldReadout;
 
 fn fill_purse(start: Res<DebugStart>, mut gold: ResMut<Gold>) {
     *gold = Gold(start.gold);
@@ -76,10 +72,6 @@ fn pick_up(
             commands.entity(piece).despawn();
         }
     }
-}
-
-fn show_gold(hud: On<Add<Hud>>, mut commands: Commands) {
-    commands.spawn((GoldReadout, Text::default(), ChildOf(hud.entity)));
 }
 
 fn update_gold_readout(gold: Res<Gold>, mut readout: Single<&mut Text, With<GoldReadout>>) {

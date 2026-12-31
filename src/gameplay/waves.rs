@@ -11,7 +11,7 @@ use super::{
     combat::Health,
     debug_start::DebugStart,
     enemy::{Enemy, Kind, enemy_of_kind},
-    hud::Hud,
+    hud::WaveReadout,
     player::Player,
 };
 use crate::screens::Screen;
@@ -28,7 +28,6 @@ pub struct WavesPlugin;
 impl Plugin for WavesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DebugStart>()
-            .add_observer(show_wave)
             .add_systems(OnEnter(Screen::Gameplay), start_first_wave)
             .add_systems(OnEnter(Phase::Break), restore_health)
             .add_systems(OnExit(Phase::Break), advance_wave)
@@ -81,9 +80,6 @@ fn difficulty(wave: u32) -> Difficulty {
     }
 }
 
-#[derive(Component)]
-struct WaveReadout;
-
 fn start_first_wave(start: Res<DebugStart>, mut commands: Commands) {
     commands.insert_resource(Wave::new(start.wave));
 }
@@ -124,10 +120,6 @@ fn count_down(time: Res<Time>, mut wave: ResMut<Wave>, mut next: ResMut<NextStat
             Phase::Won
         });
     }
-}
-
-fn show_wave(hud: On<Add<Hud>>, mut commands: Commands) {
-    commands.spawn((WaveReadout, Text::default(), ChildOf(hud.entity)));
 }
 
 fn update_wave_readout(wave: Res<Wave>, mut readout: Single<&mut Text, With<WaveReadout>>) {

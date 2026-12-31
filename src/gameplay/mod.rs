@@ -22,6 +22,7 @@ mod remains;
 mod shop;
 mod spell;
 mod wand;
+mod wand_readout;
 mod waves;
 mod workshop;
 
@@ -50,6 +51,7 @@ impl Plugin for GameplayPlugin {
             feedback::FeedbackPlugin,
             hud::HudPlugin,
             menus::MenusPlugin,
+            wand_readout::WandReadoutPlugin,
             workshop::WorkshopPlugin,
         ))
         .add_plugins((

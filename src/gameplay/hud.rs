@@ -4,6 +4,8 @@ use bevy::prelude::*;
 
 use crate::screens::Screen;
 
+/// Puts the readouts on the screen for as long as a run lasts, without text: what
+/// each one says is up to the module that knows it.
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
@@ -12,15 +14,21 @@ impl Plugin for HudPlugin {
     }
 }
 
-/// The strip itself, a row that lasts as long as the run. Observe its `Add` to put a
-/// readout on it as a child.
 #[derive(Component)]
-pub struct Hud;
+#[require(Text)]
+pub struct WaveReadout;
+
+#[derive(Component)]
+#[require(Text)]
+pub struct HealthReadout;
+
+#[derive(Component)]
+#[require(Text)]
+pub struct GoldReadout;
 
 fn spawn_hud(mut commands: Commands) {
     commands.spawn((
         DespawnOnExit(Screen::Gameplay),
-        Hud,
         Node {
             width: percent(100),
             padding: px(8).all(),
@@ -28,5 +36,45 @@ fn spawn_hud(mut commands: Commands) {
             column_gap: px(32),
             ..default()
         },
+        children![WaveReadout, HealthReadout, GoldReadout],
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gameplay::{
+        combat::CombatPlugin,
+        gold::GoldPlugin,
+        player::PlayerPlugin,
+        testing::{playing, run_frames},
+        waves::WavesPlugin,
+    };
+
+    #[test]
+    fn the_readouts_stand_in_the_order_wave_health_gold() {
+        let mut app = playing((
+            CombatPlugin,
+            GoldPlugin,
+            PlayerPlugin,
+            WavesPlugin,
+            HudPlugin,
+        ));
+        run_frames(&mut app, 1);
+        let strip = app
+            .world_mut()
+            .query_filtered::<&ChildOf, With<WaveReadout>>()
+            .single(app.world())
+            .unwrap()
+            .parent();
+        let first_words: Vec<&str> = app
+            .world()
+            .get::<Children>(strip)
+            .unwrap()
+            .iter()
+            .map(|readout| &app.world().get::<Text>(readout).unwrap().0)
+            .filter_map(|text| text.split(' ').next())
+            .collect();
+        assert_eq!(first_words, ["Wave", "Health", "Gold"]);
+    }
 }

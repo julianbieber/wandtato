@@ -412,7 +412,7 @@ fn spell_tile(spell: Spell) -> impl Bundle {
     )
 }
 
-fn tile_color(spell: Spell) -> Color {
+pub fn tile_color(spell: Spell) -> Color {
     match spell {
         Spell::Spark => Color::srgb(1.0, 0.9, 0.4),
         Spell::Bomb => Color::srgb(1.0, 0.6, 0.3),
