@@ -1,4 +1,4 @@
-//! What is for sale between two waves, and the rules of buying it.
+//! What is for sale between two waves, and the rules of buying and selling.
 
 use bevy::{prelude::*, time::Real};
 
@@ -166,6 +166,16 @@ impl Shop {
     }
 }
 
+/// What [`sell_spell`] pays for a spell, in gold.
+pub fn resale_value(spell: Spell) -> u32 {
+    spell.price() / 2
+}
+
+/// Pays for a spell the caller has already taken from the player.
+pub fn sell_spell(spell: Spell, gold: &mut Gold) {
+    gold.0 += resale_value(spell);
+}
+
 /// Insert it before a run starts to have every shelf of the run follow from one number,
 /// rerolls included. Without it the offers differ from run to run.
 #[derive(Resource)]
@@ -259,6 +269,15 @@ mod tests {
         shop.buy_spell(0, &mut gold, &mut bag);
         assert_eq!(gold, Gold(1000));
         assert_eq!(shop.spells()[0], Some(Spell::Spark));
+    }
+
+    #[test]
+    fn a_sold_spell_pays_half_its_price_rounded_down() {
+        for (spell, paid) in [(Spell::Bomb, 6), (Spell::Spark, 2)] {
+            let mut gold = Gold(1);
+            sell_spell(spell, &mut gold);
+            assert_eq!(gold, Gold(1 + paid));
+        }
     }
 
     #[test]
