@@ -73,28 +73,28 @@ impl Kind {
                 health: 1.0,
                 damage: 1.0,
                 radius: 12.0,
-                color: Color::srgb(0.9, 0.3, 0.3),
+                color: Color::srgb(0.52, 0.44, 0.36),
             },
             Kind::Runner => Traits {
                 speed: 1.7,
                 health: 0.5,
                 damage: 1.0,
                 radius: 9.0,
-                color: Color::srgb(1.0, 0.6, 0.1),
+                color: Color::srgb(0.66, 0.57, 0.44),
             },
             Kind::Brute => Traits {
                 speed: 0.55,
                 health: 4.0,
                 damage: 2.0,
                 radius: 24.0,
-                color: Color::srgb(0.5, 0.05, 0.1),
+                color: Color::srgb(0.4, 0.16, 0.13),
             },
             Kind::Spitter => Traits {
                 speed: 1.0,
                 health: 1.0,
                 damage: 1.0,
                 radius: 12.0,
-                color: Color::srgb(0.65, 0.3, 0.95),
+                color: Color::srgb(0.46, 0.36, 0.5),
             },
         }
     }

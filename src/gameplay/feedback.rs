@@ -81,14 +81,17 @@ fn show_hit(
 
 fn leave_afterimage(
     killed: On<Killed>,
-    enemies: Query<(&Transform, &Radius), With<Enemy>>,
+    enemies: Query<(&Transform, &Sprite), With<Enemy>>,
     mut commands: Commands,
 ) {
-    if let Ok((transform, radius)) = enemies.get(killed.entity) {
+    if let Ok((transform, sprite)) = enemies.get(killed.entity) {
         commands.spawn((
             DespawnOnExit(Phase::Fighting),
             Afterimage(Timer::new(FLASH_TIME, TimerMode::Once)),
-            Sprite::from_color(ENEMY_FLASH, Vec2::splat(2.0 * radius.0)),
+            Sprite {
+                color: ENEMY_FLASH,
+                ..sprite.clone()
+            },
             *transform,
         ));
     }
@@ -320,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn a_killed_enemy_leaves_a_white_square_of_its_size_for_the_length_of_a_flash() {
+    fn a_killed_enemy_leaves_its_shape_in_white_for_the_length_of_a_flash() {
         let mut app = fight();
         let body = kill_enemy(&mut app);
         run_frames(&mut app, FRAMES_PER_FLASH - 1);
@@ -338,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn the_square_of_a_killed_enemy_stays_while_paused_and_goes_with_the_fight() {
+    fn the_shape_of_a_killed_enemy_stays_while_paused_and_goes_with_the_fight() {
         let mut app = fight();
         kill_enemy(&mut app);
         set_pause(&mut app, Pause::Paused);
