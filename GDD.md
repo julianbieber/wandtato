@@ -39,7 +39,16 @@ rather than finished weapons.
 
 ## Art Style
 
-Plain coloured shapes until the game is fun.
+Dark, a horror look. The arena lies in near darkness, and the player fights inside the
+warm, flickering light of their own lantern. Enemies are barely visible shapes until
+they step into it.
+
+Light is the main thing to play with: every projectile and enemy bolt carries a small
+light in its own colour, and an explosion lights up everything around it for a moment.
+Nothing may hit the player unseen, so the darkness is never complete. Numbers, HUD and
+menus stay bright.
+
+Bodies are plain coloured shapes for now.
 
 ## Audio
 
