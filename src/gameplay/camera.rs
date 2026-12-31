@@ -1,6 +1,10 @@
 //! What the player sees of the level, and how far around them the fight reaches.
 
-use bevy::{camera::Viewport, prelude::*, window::PrimaryWindow};
+use bevy::{
+    camera::{CameraOutputMode, Viewport},
+    prelude::*,
+    window::PrimaryWindow,
+};
 
 use super::{Step, arena::frame, player::Player};
 
@@ -22,8 +26,7 @@ pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(ClearColor(Color::BLACK))
-            .add_observer(show_player)
+        app.add_observer(show_player)
             .add_systems(Update, (fit_window, follow_player.after(Step::Move)));
     }
 }
@@ -44,6 +47,10 @@ fn fit_window(
     let viewport = used_part(window.physical_size());
     if camera.viewport.as_ref().map(place) != viewport.as_ref().map(place) {
         camera.viewport = viewport;
+        camera.output_mode = CameraOutputMode::Write {
+            blend_state: None,
+            clear_color: ClearColorConfig::Custom(Color::BLACK),
+        };
     }
     let scale = readable_scale(window.size());
     if ui_scale.0 != scale {
