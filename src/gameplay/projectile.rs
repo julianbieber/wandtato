@@ -64,8 +64,14 @@ impl Projectile {
     }
 }
 
+/// A shot going off. Exists before the first body it hits is told so, and shortly
+/// after.
 #[derive(Component)]
-struct Explosion(Timer);
+pub struct Explosion {
+    /// How far it reaches from its centre.
+    pub blast: f32,
+    left: Timer,
+}
 
 /// A complete projectile to spawn at `position`, lasting until it is spent, leaves
 /// the arena or the fight ends.
@@ -97,12 +103,15 @@ fn abreast(index: usize, count: usize) -> f32 {
     (index as f32 - (count as f32 - 1.0) / 2.0) * SHOT_SPACING
 }
 
-fn explosion(radius: f32, position: Vec2) -> impl Bundle {
+fn explosion(blast: f32, position: Vec2) -> impl Bundle {
     (
         DespawnOnExit(Phase::Fighting),
-        Explosion(Timer::new(EXPLOSION_TIME, TimerMode::Once)),
-        Sprite::from_color(Color::srgba(1.0, 0.5, 0.2, 0.5), Vec2::splat(2.0 * radius)),
-        Light::steady(EXPLOSION_GLOW, EXPLOSION_REACH_PER_BLAST * radius),
+        Explosion {
+            blast,
+            left: Timer::new(EXPLOSION_TIME, TimerMode::Once),
+        },
+        Sprite::from_color(Color::srgba(1.0, 0.5, 0.2, 0.5), Vec2::splat(2.0 * blast)),
+        Light::steady(EXPLOSION_GLOW, EXPLOSION_REACH_PER_BLAST * blast),
         Transform::from_translation(position.extend(0.5)),
     )
 }
@@ -119,10 +128,10 @@ fn burn_out(
     mut commands: Commands,
 ) {
     for (entity, mut explosion, mut light) in &mut explosions {
-        if explosion.0.tick(time.delta()).is_finished() {
+        if explosion.left.tick(time.delta()).is_finished() {
             commands.entity(entity).despawn();
         }
-        light.color = EXPLOSION_GLOW * explosion.0.fraction_remaining();
+        light.color = EXPLOSION_GLOW * explosion.left.fraction_remaining();
     }
 }
 
@@ -168,13 +177,13 @@ fn land(
 ) -> bool {
     let Shot { damage, blast, .. } = projectile.shot;
     if blast > 0.0 {
+        commands.spawn(explosion(blast, impact.at));
         let centre = Transform::from_translation(impact.at.extend(0.0));
         for (entity, enemy_at, enemy_radius) in enemies {
             if touching(&centre, Radius(blast), enemy_at, *enemy_radius) {
                 commands.trigger(Hit { entity, damage });
             }
         }
-        commands.spawn(explosion(blast, impact.at));
     } else {
         commands.trigger(Hit {
             entity: impact.enemy,
