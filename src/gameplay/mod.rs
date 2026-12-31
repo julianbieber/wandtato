@@ -5,6 +5,7 @@ mod arena;
 mod bag;
 mod combat;
 mod enemy;
+mod feedback;
 mod gold;
 mod hud;
 mod menus;
@@ -42,6 +43,7 @@ impl Plugin for GameplayPlugin {
             bag::BagPlugin,
             combat::CombatPlugin,
             enemy::EnemyPlugin,
+            feedback::FeedbackPlugin,
             gold::GoldPlugin,
             hud::HudPlugin,
             menus::MenusPlugin,
