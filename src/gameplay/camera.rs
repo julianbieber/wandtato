@@ -1,23 +1,30 @@
 //! What the player sees of the level, and how far around them the fight reaches.
 
-use bevy::prelude::*;
+use bevy::{camera::Viewport, prelude::*, window::PrimaryWindow};
 
 use super::{Step, arena::frame, player::Player};
 
 /// The least a window shows of the world.
 pub const PICTURE: Vec2 = Vec2::new(1280.0, 720.0);
 
+/// The most a window shows of the world. Little enough that nobody sees anything appear
+/// on the edge of a [`battlefield`].
+pub const LARGEST_PICTURE: Vec2 = Vec2::new(1360.0, 800.0);
+
 const OUT_OF_SIGHT: f32 = 100.0;
 const CATCH_UP_RATE: f32 = 8.0;
 
 /// Makes the one 2d camera follow the player. A run starts with the player in the
-/// picture.
+/// picture. Whatever is shown, menus included, keeps to the middle of a window that is
+/// too wide or too tall for [`LARGEST_PICTURE`], and the rest of the window is black.
+/// The UI shrinks with a picture that has less than one logical pixel to a unit.
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(show_player)
-            .add_systems(Update, follow_player.after(Step::Move));
+        app.insert_resource(ClearColor(Color::BLACK))
+            .add_observer(show_player)
+            .add_systems(Update, (fit_window, follow_player.after(Step::Move)));
     }
 }
 
@@ -26,6 +33,45 @@ impl Plugin for CameraPlugin {
 /// the window or the camera.
 pub fn battlefield(player: Vec2) -> Rect {
     frame(player, PICTURE).inflate(OUT_OF_SIGHT)
+}
+
+fn fit_window(
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut camera: Single<&mut Camera, With<Camera2d>>,
+    mut ui_scale: ResMut<UiScale>,
+) {
+    let place = |viewport: &Viewport| (viewport.physical_position, viewport.physical_size);
+    let viewport = used_part(window.physical_size());
+    if camera.viewport.as_ref().map(place) != viewport.as_ref().map(place) {
+        camera.viewport = viewport;
+    }
+    let scale = readable_scale(window.size());
+    if ui_scale.0 != scale {
+        ui_scale.0 = scale;
+    }
+}
+
+fn readable_scale(window: Vec2) -> f32 {
+    let pixels_per_unit = (window / PICTURE).min_element();
+    if pixels_per_unit > 0.0 {
+        pixels_per_unit.min(1.0)
+    } else {
+        1.0
+    }
+}
+
+fn used_part(window: UVec2) -> Option<Viewport> {
+    if window.min_element() == 0 {
+        return None;
+    }
+    let pixels_per_unit = (window.as_vec2() / PICTURE).min_element();
+    let largest = (LARGEST_PICTURE * pixels_per_unit).round().as_uvec2();
+    let physical_size = window.min(largest.max(UVec2::ONE));
+    Some(Viewport {
+        physical_position: (window - physical_size) / 2,
+        physical_size,
+        ..default()
+    })
 }
 
 type CameraBody<'w> = (&'w mut Transform, &'w Projection);
@@ -105,6 +151,59 @@ mod tests {
             .single_mut(app.world_mut())
             .unwrap()
             .translation = position.extend(0.0);
+    }
+
+    fn units_shown(window: UVec2) -> Vec2 {
+        let size = used_part(window).unwrap().physical_size.as_vec2();
+        size / (size / PICTURE).min_element()
+    }
+
+    #[test]
+    fn no_window_shows_less_than_the_picture_or_more_than_the_largest() {
+        for (x, y) in [
+            (1280, 720),
+            (3440, 1440),
+            (5120, 1440),
+            (900, 900),
+            (390, 844),
+            (7, 2000),
+        ] {
+            let shown = units_shown(UVec2::new(x, y));
+            assert!(shown.cmpge(PICTURE - 0.01).all(), "{shown} in {x} by {y}");
+            let rounding = 1.0 + 1300.0 / x.min(y) as f32;
+            assert!(
+                shown.cmple(LARGEST_PICTURE + rounding).all(),
+                "{shown} in {x} by {y}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_of_an_ordinary_shape_is_filled_and_a_wide_one_only_in_its_middle() {
+        for window in [UVec2::new(1920, 1080), UVec2::new(1280, 800)] {
+            assert_eq!(used_part(window).unwrap().physical_size, window);
+        }
+        let used = used_part(UVec2::new(3440, 1440)).unwrap();
+        assert_eq!(used.physical_size, UVec2::new(2720, 1440));
+        assert_eq!(used.physical_position, UVec2::new(360, 0));
+    }
+
+    #[test]
+    fn the_ui_shrinks_with_a_small_picture_and_does_not_grow_with_a_large_one() {
+        for (window, scale) in [
+            (Vec2::new(640.0, 1280.0), 0.5),
+            (Vec2::new(1280.0, 360.0), 0.5),
+            (PICTURE, 1.0),
+            (Vec2::new(3440.0, 1440.0), 1.0),
+            (Vec2::ZERO, 1.0),
+        ] {
+            assert_eq!(readable_scale(window), scale, "{window}");
+        }
+    }
+
+    #[test]
+    fn a_minimised_window_shows_nothing_and_harms_nothing() {
+        assert!(used_part(UVec2::ZERO).is_none());
     }
 
     #[test]

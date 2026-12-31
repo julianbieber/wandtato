@@ -199,7 +199,7 @@ mod tests {
     use crate::gameplay::{
         Pause,
         arena::frame,
-        camera::PICTURE,
+        camera::{LARGEST_PICTURE, PICTURE},
         combat::{CombatPlugin, Hit},
         hud::HudPlugin,
         player::PlayerPlugin,
@@ -490,6 +490,20 @@ mod tests {
                 assert!(is_inside(point, 0.0), "{point} is outside the level");
                 let to_picture = point.distance(point.clamp(seen.min, seen.max));
                 assert!((50.0..200.0).contains(&to_picture), "{point} for {player}");
+            }
+        }
+    }
+
+    #[test]
+    fn enemies_arrive_out_of_sight_in_a_window_of_any_shape() {
+        let Vec2 { x: wide, y: tall } = LARGEST_PICTURE;
+        for size in [Vec2::new(wide, PICTURE.y), Vec2::new(PICTURE.x, tall)] {
+            for player in places_to_stand() {
+                let seen = frame(player, size).inflate(15.0);
+                for index in 0..200 {
+                    let point = arrival_point(index, player);
+                    assert!(!seen.contains(point), "{point} for {player} in {size}");
+                }
             }
         }
     }

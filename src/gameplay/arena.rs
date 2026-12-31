@@ -90,6 +90,8 @@ struct Ground {
     #[texture(7)]
     #[sampler(8)]
     rim_colors: Handle<Image>,
+    #[uniform(9)]
+    patches_from: Vec4,
 }
 
 impl LitMaterial for Ground {
@@ -125,6 +127,7 @@ fn spawn_ground(
             colors: images.add(colors),
             rim_slopes: images.add(rim_slopes),
             rim_colors: images.add(rim_colors),
+            patches_from: land.patches_from().extend(0.0).extend(0.0),
         })),
         Transform::from_xyz(0.0, 0.0, GROUND_Z),
     ));
@@ -190,6 +193,11 @@ impl Land {
             });
         }
         (slopes, colors)
+    }
+
+    fn patches_from(&self) -> Vec2 {
+        let bits = self.hash(21, IVec2::ZERO);
+        Vec2::new((bits & 0xff) as f32, (bits >> 8 & 0xff) as f32) + 0.5
     }
 
     fn draw_rim(&self) -> (Image, Image) {
@@ -470,6 +478,15 @@ mod tests {
         let second = laid(&mut app);
         assert!(second.0 != first.0);
         assert!(second.1 != first.1);
+    }
+
+    #[test]
+    fn every_run_lays_the_patches_of_its_ground_elsewhere_and_centres_none_on_the_start() {
+        let layouts: Vec<Vec2> = (0..20).map(|seed| Land::new(seed).patches_from()).collect();
+        for (index, layout) in layouts.iter().enumerate() {
+            assert_eq!(layout.fract(), Vec2::splat(0.5));
+            assert!(!layouts[..index].contains(layout));
+        }
     }
 
     #[test]
