@@ -26,8 +26,20 @@
         position: fixed;
         inset: 0;
         display: grid;
-        place-items: center;
+        place-content: center;
+        justify-items: center;
+        gap: 1rem;
+        text-align: center;
+      }
+
+      #status p {
         margin: 0;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #status progress {
+        width: min(20rem, 80vw);
+        accent-color: #e0a040;
       }
 
       body:has(canvas) #status {
@@ -36,21 +48,72 @@
     </style>
   </head>
 
-  <body>
+  <body data-wasm-bytes="">
     <noscript>Wandtato needs JavaScript.</noscript>
-    <p id="status">Loading…</p>
+    <div id="status">
+      <p role="status">Loading…</p>
+      <progress aria-label="Loading"></progress>
+    </div>
 
     <script type="module">
       import init from "./build/wandtato.js";
 
-      init().catch((error) => {
-        if (String(error?.message).startsWith("Using exceptions for control flow")) {
-          return;
+      const text = document.querySelector("#status p");
+      const bar = document.querySelector("#status progress");
+      const total = Number(document.body.dataset.wasmBytes);
+      let downloaded = false;
+
+      function showLoaded(bytes) {
+        if (total > 0) {
+          bar.value = Math.min(bytes / total, 1);
+          text.textContent = `Loading… ${Math.floor(bar.value * 100)} %`;
+        } else {
+          text.textContent = `Loading… ${Math.floor(bytes / 1e6)} MB`;
         }
-        document.getElementById("status").textContent =
-          "Wandtato could not start in this browser.";
-        throw error;
-      });
+      }
+
+      function finishDownload() {
+        downloaded = true;
+        bar.removeAttribute("value");
+        text.textContent = "Starting…";
+      }
+
+      function showFailure(error) {
+        bar.remove();
+        text.textContent =
+          downloaded || error instanceof WebAssembly.CompileError
+            ? "Wandtato could not start in this browser."
+            : "Wandtato could not be downloaded. Reload the page to try again.";
+      }
+
+      async function download(url) {
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(`${response.status} for ${url}`);
+        }
+        let loaded = 0;
+        const counted = response.body.pipeThrough(
+          new TransformStream({
+            transform(chunk, controller) {
+              loaded += chunk.byteLength;
+              showLoaded(loaded);
+              controller.enqueue(chunk);
+            },
+            flush: finishDownload,
+          }),
+        );
+        return new Response(counted, { headers: response.headers });
+      }
+
+      try {
+        const wasm = download("./build/wandtato_bg.wasm");
+        await init({ module_or_path: wasm });
+      } catch (error) {
+        if (!String(error?.message).startsWith("Using exceptions for control flow")) {
+          showFailure(error);
+          throw error;
+        }
+      }
     </script>
   </body>
 </html>

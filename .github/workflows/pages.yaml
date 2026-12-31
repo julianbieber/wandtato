@@ -52,6 +52,18 @@ jobs:
           cargo binstall --version 0.1.0-alpha.2 --locked --no-confirm --git='https://github.com/TheBevyFlock/bevy_cli' bevy_cli
           cargo binstall --version "=${wasm_bindgen}" --locked --no-confirm wasm-bindgen-cli
 
+      - name: Install wasm-opt
+        env:
+          VERSION: version_134.a
+          SHA256: 1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd
+        run: |
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/binaryen.tar.gz" \
+            "https://github.com/WebAssembly/binaryen/releases/download/${VERSION}/binaryen-${VERSION}-x86_64-linux.tar.gz"
+          echo "${SHA256}  ${RUNNER_TEMP}/binaryen.tar.gz" | sha256sum --check
+          mkdir "${RUNNER_TEMP}/binaryen"
+          tar -xzf "${RUNNER_TEMP}/binaryen.tar.gz" -C "${RUNNER_TEMP}/binaryen" --strip-components 1
+          echo "${RUNNER_TEMP}/binaryen/bin" >> "${GITHUB_PATH}"
+
       - name: Build web
         run: just build-web
 

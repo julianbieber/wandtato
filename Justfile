@@ -64,12 +64,19 @@ check-web:
 	  --profile ci \
 	  --target {{WASM_TARGET}}
 
-# Build the web page of the game into bevy_web/web-release/wandtato in the target directory (needs bevy, and wasm-bindgen in the version Cargo.lock names)
+# Build the web page of the game into bevy_web/web-release/wandtato in the target directory (needs bevy, wasm-opt, and wasm-bindgen in the version Cargo.lock names)
 build-web:
-	@env \
+	#!/usr/bin/env bash
+	set -euo pipefail
 	RUSTFLAGS="{{RUSTFLAGS_BASE}} --cfg getrandom_backend=\"wasm_js\"" \
 	RUSTDOCFLAGS="{{RUSTDOCFLAGS_BASE}}" \
-	bevy build --locked --release web --bundle --wasm-opt false
+	bevy build --locked --release web --bundle --wasm-opt=--strip-debug --wasm-opt=-O1
+	target=$(cargo metadata --no-deps --format-version 1 |
+		sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+	page="$target/bevy_web/web-release/wandtato"
+	bytes=$(wc -c < "$page/build/wandtato_bg.wasm")
+	sed -i "s/data-wasm-bytes=\"\"/data-wasm-bytes=\"$bytes\"/" "$page/index.html"
+	grep -q "data-wasm-bytes=\"$bytes\"" "$page/index.html"
 
 # Run everything in CI order
 all: fmt docs clippy bevy-lints test check-web
