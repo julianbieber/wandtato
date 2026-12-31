@@ -10,7 +10,7 @@ From the root of your worktree:
 
 ```bash
 tools/play start                # builds this worktree, returns once the menu is drawn
-tools/play click 640 79         # Play!
+tools/play click 640 224        # Play!
 tools/play shot /tmp/before.png
 tools/play hold d 1             # walk right for a second
 tools/play shot /tmp/after.png
