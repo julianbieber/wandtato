@@ -71,7 +71,22 @@ If your image viewer shrinks pictures, scale the position back up to 1280 by 720
 
 ## Reaching a later moment
 
-To see the break between waves without playing a whole one, shorten `WAVE_LENGTH` in
-`src/gameplay/waves.rs`, `start`, look, and undo the change before you commit. The
-player starts with no gold; stand near the drops, or give some in the same temporary
-way.
+Set variables on `start`, and every run of that game begins where you want to look:
+
+```bash
+WANDTATO_WAVE=10 WANDTATO_GOLD=500 WANDTATO_IMMORTAL=1 tools/play start
+```
+
+| Variable | What it does | Values |
+| --- | --- | --- |
+| `WANDTATO_WAVE` | runs start at this wave | 1 to 10 |
+| `WANDTATO_GOLD` | runs start with this much gold | 0 to 1000000 |
+| `WANDTATO_IMMORTAL` | `1` keeps the player from losing health; hits still show | 0 or 1 |
+
+- They work with `cargo run` too. Release builds ignore them.
+- A value outside these stops the game at once, and `start` prints which variable it was.
+- They are read when the game starts: to change one, `stop` and `start` again.
+- **The break between waves, with something to spend:** start with gold and
+  `WANDTATO_IMMORTAL=1`, click Play!, and `wait` until the countdown is over.
+- **The won screen:** the same with `WANDTATO_WAVE=10`.
+- **The death screen:** a late wave without `WANDTATO_IMMORTAL`, standing still.

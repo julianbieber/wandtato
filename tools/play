@@ -31,6 +31,9 @@ usage: tools/play COMMAND
 Positions are pixels of a screenshot, 0 0 at the top left, 1279 719 at the bottom
 right. Keys are w a s d, Left Right Up Down, Escape, space, Return and other X key
 names. tools/PLAYTEST.md has a worked example.
+
+start hands its environment to the game: WANDTATO_WAVE=5 tools/play start makes runs
+begin at wave 5. WANDTATO_GOLD and WANDTATO_IMMORTAL=1 work the same way.
 USAGE
 }
 
@@ -195,6 +198,7 @@ click() {
 
 drag() {
     local step
+    set -- $((10#$1)) $((10#$2)) $((10#$3)) $((10#$4))
     mouse mousemove "$1" "$2"
     mouse mousedown 1
     for ((step = 1; step <= drag_steps; step++)); do
