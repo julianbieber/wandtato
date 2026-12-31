@@ -10,7 +10,6 @@ use super::{
     player::Player,
 };
 
-const RADIUS: f32 = 12.0;
 const BITE_PAUSE: Duration = Duration::from_millis(500);
 
 pub struct EnemyPlugin;
@@ -35,20 +34,74 @@ pub struct Enemy {
 #[derive(Component)]
 struct BitePause(Timer);
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Grunt,
+    Runner,
+    Brute,
+}
+
+/// What sets a [`Kind`] apart. Speed, health and damage are multiples of a grunt's.
+pub struct Traits {
+    pub speed: f32,
+    pub health: f32,
+    pub damage: f32,
+    radius: f32,
+    color: Color,
+}
+
+impl Kind {
+    pub fn traits(self) -> Traits {
+        match self {
+            Kind::Grunt => Traits {
+                speed: 1.0,
+                health: 1.0,
+                damage: 1.0,
+                radius: 12.0,
+                color: Color::srgb(0.9, 0.3, 0.3),
+            },
+            Kind::Runner => Traits {
+                speed: 1.7,
+                health: 0.5,
+                damage: 1.0,
+                radius: 9.0,
+                color: Color::srgb(1.0, 0.6, 0.1),
+            },
+            Kind::Brute => Traits {
+                speed: 0.55,
+                health: 4.0,
+                damage: 2.0,
+                radius: 24.0,
+                color: Color::srgb(0.5, 0.05, 0.1),
+            },
+        }
+    }
+}
+
 /// A complete enemy to spawn at `position`, lasting until it is killed or the fight
-/// ends.
-pub fn enemy(enemy: Enemy, health: f32, position: Vec2) -> impl Bundle {
+/// ends. `grunt` and `grunt_health` are what a grunt would have; `kind` scales them.
+pub fn enemy_of_kind(kind: Kind, grunt: Enemy, grunt_health: f32, position: Vec2) -> impl Bundle {
+    let traits = kind.traits();
     let mut pause = Timer::new(BITE_PAUSE, TimerMode::Once);
     pause.finish();
     (
         DespawnOnExit(Phase::Fighting),
-        enemy,
-        Health::full(health),
-        Radius(RADIUS),
+        Enemy {
+            speed: grunt.speed * traits.speed,
+            damage: grunt.damage * traits.damage,
+        },
+        Health::full(grunt_health * traits.health),
+        Radius(traits.radius),
         BitePause(pause),
-        Sprite::from_color(Color::srgb(0.9, 0.3, 0.3), Vec2::splat(2.0 * RADIUS)),
+        Sprite::from_color(traits.color, Vec2::splat(2.0 * traits.radius)),
         Transform::from_translation(position.extend(0.0)),
     )
+}
+
+/// A complete grunt to spawn at `position`.
+#[cfg(test)]
+pub fn enemy(enemy: Enemy, health: f32, position: Vec2) -> impl Bundle {
+    enemy_of_kind(Kind::Grunt, enemy, health, position)
 }
 
 fn chase(
@@ -106,9 +159,7 @@ mod tests {
     };
 
     fn arena_with_enemy_at(position: Vec2) -> (App, Entity) {
-        let mut app = playing((CombatPlugin, PlayerPlugin, EnemyPlugin));
-        let entity = app.world_mut().spawn(enemy(GRUNT, 10.0, position)).id();
-        (app, entity)
+        arena_with(Kind::Grunt, position)
     }
 
     fn player_health(app: &mut App) -> f32 {
@@ -125,6 +176,74 @@ mod tests {
         run_frames(&mut app, 1);
         let x = app.world().get::<Transform>(entity).unwrap().translation.x;
         assert!((x - (200.0 - GRUNT.speed * FRAME)).abs() < 0.01);
+    }
+
+    fn arena_with(kind: Kind, position: Vec2) -> (App, Entity) {
+        let mut app = playing((CombatPlugin, PlayerPlugin, EnemyPlugin));
+        let entity = app
+            .world_mut()
+            .spawn(enemy_of_kind(kind, GRUNT, 10.0, position))
+            .id();
+        (app, entity)
+    }
+
+    #[test]
+    fn a_runner_overtakes_a_grunt_and_a_brute_falls_behind() {
+        let distance_after_a_second = |kind| {
+            let (mut app, entity) = arena_with(kind, Vec2::new(300.0, 0.0));
+            run_frames(&mut app, 10);
+            300.0 - app.world().get::<Transform>(entity).unwrap().translation.x
+        };
+        assert!((distance_after_a_second(Kind::Grunt) - 50.0).abs() < 0.01);
+        assert!((distance_after_a_second(Kind::Runner) - 85.0).abs() < 0.01);
+        assert!((distance_after_a_second(Kind::Brute) - 27.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_runner_dies_to_half_the_damage_and_a_brute_to_four_times_as_much() {
+        for (kind, health) in [
+            (Kind::Runner, 5.0),
+            (Kind::Grunt, 10.0),
+            (Kind::Brute, 40.0),
+        ] {
+            let (mut app, entity) = arena_with(kind, Vec2::new(300.0, 0.0));
+            let mut survivors_of = |damage| {
+                app.world_mut().trigger(Hit { entity, damage });
+                run_frames(&mut app, 1);
+                count::<Enemy>(&mut app)
+            };
+            assert_eq!(survivors_of(health - 1.0), 1, "{kind:?} died early");
+            assert_eq!(survivors_of(1.0), 0, "{kind:?} lived on");
+        }
+    }
+
+    #[test]
+    fn a_brute_hurts_twice_as_much_as_the_others() {
+        for (kind, damage) in [
+            (Kind::Grunt, 10.0),
+            (Kind::Runner, 10.0),
+            (Kind::Brute, 20.0),
+        ] {
+            let (mut app, _) = arena_with(kind, Vec2::ZERO);
+            let full = player_health(&mut app);
+            run_frames(&mut app, 1);
+            assert_eq!(player_health(&mut app), full - damage, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn every_kind_is_drawn_as_large_as_it_is_and_in_its_own_colour() {
+        let looks = [Kind::Runner, Kind::Grunt, Kind::Brute].map(|kind| {
+            let (app, entity) = arena_with(kind, Vec2::new(300.0, 0.0));
+            let Radius(radius) = *app.world().get::<Radius>(entity).unwrap();
+            let sprite = app.world().get::<Sprite>(entity).unwrap();
+            assert_eq!(sprite.custom_size, Some(Vec2::splat(2.0 * radius)));
+            (radius, sprite.color)
+        });
+        let [runner, grunt, brute] = looks;
+        assert!(runner.0 < grunt.0);
+        assert_eq!(brute.0, 2.0 * grunt.0);
+        assert!(runner.1 != grunt.1 && grunt.1 != brute.1 && brute.1 != runner.1);
     }
 
     #[test]
