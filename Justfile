@@ -67,6 +67,11 @@ check-web:
 # Run everything in CI order
 all: fmt docs clippy bevy-lints test check-web
 
+# Play the game on a private display, for checking a change: tools/PLAYTEST.md
+[no-cd, positional-arguments]
+play *args:
+	@'{{justfile_directory()}}/tools/play' "$@"
+
 # Clean
 clean:
 	@cargo clean
