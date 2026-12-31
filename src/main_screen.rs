@@ -4,6 +4,7 @@ use bevy::{
     asset::embedded_asset,
     camera::ScalingMode,
     feathers::{
+        font_styles::InheritableFont,
         theme::{ThemeBackgroundColor, ThemedText},
         tokens,
     },
@@ -21,6 +22,10 @@ use crate::{
 };
 
 const NAME: &str = "Wandtato";
+const NAME_SIZE: f32 = 96.0;
+const MENU_TOP: Val = Val::Percent(11.0);
+const BUTTON_SIZE: Vec2 = Vec2::new(220.0, 36.0);
+const CAPTION_SIZE: f32 = 20.0;
 const CAN_QUIT: bool = cfg!(not(target_family = "wasm"));
 
 const GROUND: &str = "embedded://wandtato/main_screen/ground.png";
@@ -167,31 +172,44 @@ fn main_root(can_quit: bool) -> impl Scene {
     bsn! {
         DespawnOnExit<Screen>(Screen::Main)
         Node {
-            display: Display::Flex,
-            flex_direction: FlexDirection::Column,
             width: percent(100),
             height: percent(100),
-            row_gap: px(10),
+            justify_content: JustifyContent::Center,
             overflow: Overflow::clip(),
         }
         BackgroundColor({NIGHT})
         Children[
             @lit_ground()
             --
-            @heading(NAME, 48.0)
-            Node { align_self: AlignSelf::Center }
-            --
-            @button(bsn_list! { Text("Play!") ThemedText })
-            on(go_to_play)
-            AutoFocus
-            --
-            @button(bsn_list! { Text("Help") ThemedText })
-            on(go_to_help)
-            Tooltip::Key("help")
-            AutoFocus
-            --
-            {quit_button}
+            Node {
+                position_type: PositionType::Absolute,
+                top: {MENU_TOP},
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(10),
+            }
+            Children[
+                @heading(NAME, NAME_SIZE)
+                --
+                @menu_button("Play!")
+                on(go_to_play)
+                --
+                @menu_button("Help")
+                on(go_to_help)
+                Tooltip::Key("help")
+                --
+                {quit_button}
+            ]
         ]
+    }
+}
+
+fn menu_button(caption: &'static str) -> impl Scene {
+    bsn! {
+        @button(bsn_list! { Text({caption}) ThemedText })
+        Node { width: px(BUTTON_SIZE.x), height: px(BUTTON_SIZE.y) }
+        InheritableFont { font_size: FontSize::Px(CAPTION_SIZE) }
+        AutoFocus
     }
 }
 
@@ -225,9 +243,8 @@ fn brightness(seconds: f32) -> f32 {
 
 fn quit_button() -> impl Scene {
     bsn! {
-        @button(bsn_list! { Text("Quit") ThemedText })
+        @menu_button("Quit")
         on(quit)
-        AutoFocus
     }
 }
 
@@ -306,6 +323,7 @@ mod tests {
     use super::*;
     use crate::{
         escape::{EscapePlugin, press_escape},
+        theme::{BONE, DRIED_BLOOD, HOLLOW, OLD_GOLD},
         tooltip::TooltipRegistry,
     };
 
@@ -364,21 +382,13 @@ mod tests {
             .spawn_scene(main_root(can_quit))
             .unwrap()
             .id();
-        let world = app.world();
-        world
-            .entity(menu)
-            .get::<Children>()
-            .unwrap()
-            .iter()
-            .flat_map(|child| {
-                std::iter::once(child).chain(
-                    world
-                        .get::<Children>(child)
-                        .into_iter()
-                        .flat_map(|captions| captions.iter()),
-                )
-            })
-            .filter_map(|entity| world.get::<Text>(entity))
+        let world = app.world_mut();
+        let mut children = world.query::<&Children>();
+        let mut texts = world.query::<&Text>();
+        children
+            .query(world)
+            .iter_descendants_depth_first(menu)
+            .filter_map(|entity| texts.get(world, entity).ok())
             .map(|text| text.0.clone())
             .collect()
     }
@@ -391,6 +401,42 @@ mod tests {
     #[test]
     fn a_menu_that_can_quit_offers_it_last() {
         assert_eq!(texts_of_a_menu(true), [NAME, "Play!", "Help", "Quit"]);
+    }
+
+    #[test]
+    fn the_buttons_of_the_menu_are_equally_wide_and_leave_most_of_the_scene_free() {
+        let mut app = showing(Screen::Main);
+        let mut buttons = app
+            .world_mut()
+            .query_filtered::<&Node, With<bevy::ui_widgets::Button>>();
+        let widths: Vec<_> = buttons.iter(app.world()).map(|node| node.width).collect();
+        assert_eq!(widths, vec![px(BUTTON_SIZE.x); 3]);
+        const { assert!(BUTTON_SIZE.x < PICTURE.x / 4.0) };
+    }
+
+    #[test]
+    fn the_loading_page_shows_the_name_where_the_menu_will_in_the_colours_of_the_game() {
+        let page = include_str!("../web/index.html");
+        let Val::Percent(top) = MENU_TOP else {
+            panic!("the page places the name by a share of the picture");
+        };
+        let colour = |name: &str, colour: Color| {
+            format!("--{name}: {};", colour.to_srgba().to_hex().to_lowercase())
+        };
+        for expected in [
+            format!("<h1>{NAME}</h1>"),
+            format!("--name-size: {NAME_SIZE};"),
+            format!("--name-top: {};", top / 100.0),
+            format!("--picture-width: {};", PICTURE.x),
+            format!("--picture-height: {};", PICTURE.y),
+            colour("night", NIGHT),
+            colour("hollow", HOLLOW),
+            colour("bone", BONE),
+            colour("dried-blood", DRIED_BLOOD),
+            colour("old-gold", OLD_GOLD),
+        ] {
+            assert!(page.contains(&expected), "the page lacks `{expected}`");
+        }
     }
 
     #[test]

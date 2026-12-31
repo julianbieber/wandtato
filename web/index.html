@@ -3,16 +3,47 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#070505" />
     <title>Wandtato</title>
     <style>
+      @font-face {
+        font-family: "Grenze Gotisch";
+        src: url("data:font/woff2;base64,d09GMgABAAAAAAWMAA8AAAAACdwAAAU1AAEAgwAAAAAAAAAAAAAAAAAAAAAAAAAAGhwbchwqBmA/U1RBVCoAVBEICoc8hgQBNgIkAxwLEAAEIAWFOAcgGw8IKK4HeEMy9VtgIsIiYILEireLEc9xevZjXb14ePLv3197zgSSquQbVczqg65gdO9Ovz98GAQ1MP1bM5nsuF2/9ltEJDHvo6Lp1PewxM90ly6WIDSaRS+JQSfHV8gtTSxrQVsYhkFQ+a8K0BCC3eHaK476X4GVz3M/00U9b6wUGU1nVvnDFmkRQaMCSoGB7Y2ivPoi6fhEj+6A+JbhnciLJ19RoCogSUISsvJCoLK2lKCx4/vHIXLrKtQhUoa/o2zLOluHYCCaLPGHipKGIZoTUpYqBYGBxGPKqyigGFe2PQl8MgQNyvF9mhZAup0jgin9xHL5QQtJh081Y9pgDzxaAPPUMgZ5QVwJBMSzaQ5oiU4IFQXqgmgK7d4gog8kAVE+VIEOCnMAu6WSGAlU3YtZ2QIUlgFLB0Lp32ZnnHLQ3mLet4nS1UCoAKqjGjEexOUAZA4szm9/tepx07Bnge5M6mysPIlWPpdWHql3oI11YWHr6CjLApe19na2xVplGUsPqbxlrItcxe7hYbcCM3QHyym4mEcr39483BxNvehAVd2RtouLa1zTt++P6xq45xWWgmud+o6WCXGNNermDuPUqNuVO9odGJvqAvpp7Ae7uEg5jPpBtIsdTF9suyRjSDTUgmgZGWmhvqOpDMxN/RA6aGzdPznKLnH8XnhPmhya2Xmi5/7KQ9dGW61vQXGwODg87No422HRjTxCFPkdso4W3nf0Lt3xtMPiuvZmOQSwjGFxTe9Z4TDAtddw/+Tmo/NL6rhjJ+E9frrMK2TZf+jafyzRt6PlYFE5FixYbWJFrXK6tox6npNET+jIFqNYH94Y2JeqsXSj/MnCbdYYQq6VkYi/1zv7b9ctl7hm4ilr2i5N+u1W1DpdJM888YSQ1f3P6v6r/jJLzj82+tT48vRe0ryP7b3qE00qLHG1GkY1mrN7DX0Ad6H317+2b1DXHCSZo0HLjrvC5pycUvubnKvu35v2TeOZdhg7hel58N7Lq+Vt+hJFY+wTZEW1L3P2oNsWU3Ive64KgLe3K+K+hPiTg1O5dmdx0fyPHPBopF0R3B7sWw41/7Pw/Hy6QZaZLJ/vZ14a6Xwgvd9wuWjvdYX+0UUN1VR501s1KF68c4DwSrl5LRy6vAh+TztIi7IL8tp/LfPtMZo7zUzvt9vxD7fLeHjgum3l4snyEdr/kf1fF/v5C1F3iWZBpPO+jMVVL6HqVp0vjXS+OaXP6TiguWW3JJhVmjK8kNmiXajil9cMi6zbUrofYS8qXVdBU3nwWMk23m63oD0vjtBtdFiTszTziiG17x5sA+BqPgg30Nj/XRE19N+KfsUP8NF3X56B75ea6n8liiy8DigvgeCVw8U/JoQyW4CA/rIKqYZBab9UXILmsa9lPGkcJ1qGEiRQwS5BdgjsASgC42K+IlfCi6Ts0NQiO6nuC3a1aOmNVV3fRCcWVE2jVyuvZrLTxmBaYpMIRIhQokDZBLjASK7SnI2jW4ZsBnSiOxiizYEd2GRcgkSbIZcbJjLYHIRE72ORyVFLnrxwErPf6qIVCmbQFLGn0UloLkcBF0tMnKJZSCpoPmeOw0dxBC4VxV6VSZoZ3YxBtxHOPJI3LZiROCQUQ8L0jnTiWEQ8AMkibSBuf0qd9ehH2M+3Vu+/1qYfZL7JrQ+HQzIMEYrkKNV+Vx9dOydboHnKJK3GQVPVQOJeOojA0R0tRoAYqiWw8+rEEYs56VQTchTOxKEqPCmTcAK979Tv6JnC3aAfNYajkbQyqFh+QAnkQw==") format("woff2");
+      }
+
+      @font-face {
+        font-family: "Grenze";
+        src: url("data:font/woff2;base64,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") format("woff2");
+      }
+
+      :root {
+        --night: #070505;
+        --hollow: #060505;
+        --bone: #e0d1b3;
+        --dried-blood: #6b1a13;
+        --old-gold: #edb857;
+        --name-size: 96;
+        --name-top: 0.11;
+        --picture-width: 1280;
+        --picture-height: 720;
+        --largest-picture-height: 800;
+        color-scheme: dark;
+      }
+
       html,
       body {
         height: 100%;
         margin: 0;
         overflow: hidden;
-        background: #2b2c2f;
-        color: #ececec;
-        font-family: sans-serif;
+        background: var(--night);
+        color: var(--bone);
+      }
+
+      body {
+        font:
+          1.25rem / 1.2 "Grenze",
+          Georgia,
+          serif;
       }
 
       canvas {
@@ -25,21 +56,56 @@
       #status {
         position: fixed;
         inset: 0;
-        display: grid;
-        place-content: center;
-        justify-items: center;
-        gap: 1rem;
+        container-type: size;
         text-align: center;
       }
 
+      #status h1 {
+        --unit: min(100cqw / var(--picture-width), 100cqh / var(--picture-height));
+        --picture: min(100cqh, var(--unit) * var(--largest-picture-height));
+        margin: calc(50cqh - var(--picture) * (0.5 - var(--name-top))) 0 0;
+        font-family: "Grenze Gotisch", "Grenze", Georgia, serif;
+        font-size: calc(min(var(--unit), 1px) * var(--name-size));
+        font-weight: normal;
+      }
+
       #status p {
-        margin: 0;
+        margin: 0.75rem 1rem;
         font-variant-numeric: tabular-nums;
       }
 
       #status progress {
+        appearance: none;
+        box-sizing: border-box;
         width: min(20rem, 80vw);
-        accent-color: #e0a040;
+        height: 0.75rem;
+        border: 1px solid var(--dried-blood);
+        border-radius: 4px;
+        overflow: hidden;
+        background: var(--hollow);
+      }
+
+      #status progress::-webkit-progress-bar {
+        background: none;
+      }
+
+      #status progress::-webkit-progress-value {
+        background: var(--old-gold);
+      }
+
+      #status progress::-moz-progress-bar {
+        background: var(--old-gold);
+      }
+
+      #status progress:indeterminate {
+        background: var(--old-gold);
+        animation: waiting 1s ease-in-out infinite alternate;
+      }
+
+      @keyframes waiting {
+        to {
+          opacity: 0.4;
+        }
       }
 
       body:has(canvas) #status {
@@ -51,6 +117,7 @@
   <body data-wasm-bytes="">
     <noscript>Wandtato needs JavaScript.</noscript>
     <div id="status">
+      <h1>Wandtato</h1>
       <p role="status">Loading…</p>
       <progress aria-label="Loading"></progress>
     </div>
