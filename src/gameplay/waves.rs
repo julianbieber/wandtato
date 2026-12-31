@@ -19,6 +19,7 @@ const WAVES: u32 = 10;
 const WAVE_LENGTH: Duration = Duration::from_secs(30);
 const SAFE_DISTANCE: f32 = 200.0;
 const FIRST_WAVE_WITH_RUNNERS: u32 = 3;
+const FIRST_WAVE_WITH_SPITTERS: u32 = 4;
 const FIRST_WAVE_WITH_BRUTES: u32 = 5;
 
 pub struct WavesPlugin;
@@ -140,6 +141,8 @@ fn arrival_kind(wave: u32, index: u32) -> Kind {
         Kind::Brute
     } else if wave >= FIRST_WAVE_WITH_RUNNERS && index % 3 == 2 {
         Kind::Runner
+    } else if wave >= FIRST_WAVE_WITH_SPITTERS && index % 6 == 3 {
+        Kind::Spitter
     } else {
         Kind::Grunt
     }
@@ -249,11 +252,12 @@ mod tests {
     }
 
     #[test]
-    fn runners_join_the_grunts_in_wave_three_and_brutes_in_wave_five() {
+    fn runners_join_the_grunts_in_wave_three_spitters_in_four_and_brutes_in_five() {
         for number in 1..=WAVES {
             let kinds = kinds(number);
             assert!(kinds.contains(&Kind::Grunt));
             assert_eq!(kinds.contains(&Kind::Runner), number >= 3, "wave {number}");
+            assert_eq!(kinds.contains(&Kind::Spitter), number >= 4, "wave {number}");
             assert_eq!(kinds.contains(&Kind::Brute), number >= 5, "wave {number}");
         }
     }

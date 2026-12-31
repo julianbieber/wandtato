@@ -3,6 +3,7 @@
 
 mod arena;
 mod bag;
+mod bolt;
 mod combat;
 mod enemy;
 mod feedback;
@@ -42,6 +43,7 @@ impl Plugin for GameplayPlugin {
         app.add_plugins((
             arena::ArenaPlugin,
             bag::BagPlugin,
+            bolt::BoltPlugin,
             combat::CombatPlugin,
             enemy::EnemyPlugin,
             feedback::FeedbackPlugin,
