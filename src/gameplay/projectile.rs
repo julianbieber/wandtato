@@ -9,11 +9,17 @@ use super::{
     arena::{ARENA_SIZE, clamp_to_arena},
     combat::{Hit, Radius, touching},
     enemy::Enemy,
+    light::Light,
     spell::Shot,
 };
 
 const SHOT_SPACING: f32 = 14.0;
 const EXPLOSION_TIME: Duration = Duration::from_millis(200);
+const COLOR: Color = Color::srgb(1.0, 0.9, 0.4);
+const REACH: f32 = 90.0;
+const REACH_PER_RADIUS: f32 = 10.0;
+const EXPLOSION_GLOW: LinearRgba = LinearRgba::rgb(7.0, 2.4, 0.4);
+const EXPLOSION_REACH_PER_BLAST: f32 = 5.0;
 
 pub struct ProjectilePlugin;
 
@@ -69,7 +75,8 @@ pub fn projectile(projectile: Projectile, position: Vec2) -> impl Bundle {
         DespawnOnExit(Phase::Fighting),
         projectile,
         Radius(radius),
-        Sprite::from_color(Color::srgb(1.0, 0.9, 0.4), Vec2::splat(2.0 * radius)),
+        Sprite::from_color(COLOR, Vec2::splat(2.0 * radius)),
+        Light::steady(COLOR, REACH + REACH_PER_RADIUS * radius),
         Transform::from_translation(position.extend(1.0)),
     )
 }
@@ -95,6 +102,7 @@ fn explosion(radius: f32, position: Vec2) -> impl Bundle {
         DespawnOnExit(Phase::Fighting),
         Explosion(Timer::new(EXPLOSION_TIME, TimerMode::Once)),
         Sprite::from_color(Color::srgba(1.0, 0.5, 0.2, 0.5), Vec2::splat(2.0 * radius)),
+        Light::steady(EXPLOSION_GLOW, EXPLOSION_REACH_PER_BLAST * radius),
         Transform::from_translation(position.extend(0.5)),
     )
 }
@@ -107,13 +115,14 @@ fn fly(time: Res<Time>, mut projectiles: Query<(&mut Transform, &Projectile)>) {
 
 fn burn_out(
     time: Res<Time>,
-    mut explosions: Query<(Entity, &mut Explosion)>,
+    mut explosions: Query<(Entity, &mut Explosion, &mut Light)>,
     mut commands: Commands,
 ) {
-    for (entity, mut explosion) in &mut explosions {
+    for (entity, mut explosion, mut light) in &mut explosions {
         if explosion.0.tick(time.delta()).is_finished() {
             commands.entity(entity).despawn();
         }
+        light.color = EXPLOSION_GLOW * explosion.0.fraction_remaining();
     }
 }
 
@@ -310,6 +319,35 @@ mod tests {
         run_frames(&mut app, 3);
         assert_eq!(count::<Explosion>(&mut app), 0);
         assert_eq!(health(&app, struck), 6.0);
+    }
+
+    #[test]
+    fn a_projectile_lights_its_way() {
+        let mut app = playing(ProjectilePlugin);
+        launch(&mut app, PLAIN, Vec2::X);
+        let (sprite, light) = app
+            .world_mut()
+            .query_filtered::<(&Sprite, &Light), With<Projectile>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(light.color, sprite.color.into());
+        assert!(light.radius > PLAIN.radius);
+    }
+
+    #[test]
+    fn an_explosion_lights_more_than_it_burns_and_fades() {
+        let mut app = playing(ProjectilePlugin);
+        app.world_mut().spawn(explosion(60.0, Vec2::ZERO));
+        let glow = |app: &mut App| {
+            let mut lights = app.world_mut().query_filtered::<&Light, With<Explosion>>();
+            *lights.single(app.world()).unwrap()
+        };
+        let first = glow(&mut app);
+        assert!(first.radius > 60.0);
+        run_frames(&mut app, 1);
+        let later = glow(&mut app);
+        assert!(later.color.red < first.color.red);
+        assert!(later.color.red > 0.0);
     }
 
     #[test]
