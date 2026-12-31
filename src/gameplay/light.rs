@@ -37,15 +37,30 @@ pub struct LightPlugin;
 impl Plugin for LightPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "light.wesl");
-        app.add_plugins((Material2dPlugin::<Darkness>::default(), hand_out_lights))
-            .add_systems(OnEnter(Screen::Gameplay), spawn_darkness)
-            .add_systems(
-                PostUpdate,
-                shine
-                    .after(TransformSystems::Propagate)
-                    .before(AssetEventSystems),
-            );
+        app.add_plugins((lit_material::<Darkness>, hand_out_lights))
+            .add_systems(OnEnter(Screen::Gameplay), spawn_darkness);
     }
+}
+
+/// A material whose shader reads the lights of the arena. Its shader finds them in
+/// `light.wesl`, which expects them at binding 0 and is there only with [`LightPlugin`].
+pub trait LitMaterial: Material2d {
+    fn lights(&mut self) -> &mut Lights;
+}
+
+/// Makes `M` available, and keeps the lights of the one entity drawn with it up to
+/// date.
+pub fn lit_material<M: LitMaterial>(app: &mut App)
+where
+    M::Data: PartialEq + Eq + std::hash::Hash + Clone,
+{
+    app.add_plugins(Material2dPlugin::<M>::default())
+        .add_systems(
+            PostUpdate,
+            shine::<M>
+                .after(TransformSystems::Propagate)
+                .before(AssetEventSystems),
+        );
 }
 
 /// Makes its entity shine on the ground and bodies around it. Follows the entity, also
@@ -95,13 +110,26 @@ fn light_bolt(added: On<Add<Bolt>>, bolts: Query<&Sprite>, mut commands: Command
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 struct Darkness {
     #[uniform(0)]
-    lights: Sources,
+    lights: Lights,
 }
 
+impl LitMaterial for Darkness {
+    fn lights(&mut self) -> &mut Lights {
+        &mut self.lights
+    }
+}
+
+/// Every light that is drawn, as a shader reads it. None by default.
 #[derive(ShaderType, Clone)]
-struct Sources {
+pub struct Lights {
     count: UVec4,
     sources: [Source; MAX_LIGHTS],
+}
+
+impl Default for Lights {
+    fn default() -> Self {
+        gather([], 0.0)
+    }
 }
 
 #[derive(ShaderType, Clone, Copy, Default, PartialEq, Debug)]
@@ -156,20 +184,20 @@ fn spawn_darkness(
         DespawnOnExit(Screen::Gameplay),
         Mesh2d(meshes.add(Rectangle::from_length(DARKNESS_SIZE))),
         MeshMaterial2d(materials.add(Darkness {
-            lights: gather([], 0.0),
+            lights: Lights::default(),
         })),
         Transform::from_xyz(0.0, 0.0, DARKNESS_Z),
     ));
 }
 
-fn shine(
+fn shine<M: LitMaterial>(
     time: Res<Time>,
     lights: Query<(&GlobalTransform, &Light)>,
-    darkness: Single<&MeshMaterial2d<Darkness>>,
-    mut materials: ResMut<Assets<Darkness>>,
+    lit: Single<&MeshMaterial2d<M>>,
+    mut materials: ResMut<Assets<M>>,
 ) {
-    if let Some(mut material) = materials.get_mut(&darkness.0) {
-        material.lights = gather(
+    if let Some(mut material) = materials.get_mut(&lit.0) {
+        *material.lights() = gather(
             lights
                 .iter()
                 .map(|(at, light)| (at.translation().truncate(), *light)),
@@ -178,7 +206,7 @@ fn shine(
     }
 }
 
-fn gather(lights: impl IntoIterator<Item = (Vec2, Light)>, seconds: f32) -> Sources {
+fn gather(lights: impl IntoIterator<Item = (Vec2, Light)>, seconds: f32) -> Lights {
     let mut lights: Vec<_> = lights.into_iter().collect();
     lights.sort_by(|(_, a), (_, b)| b.radius.total_cmp(&a.radius));
     lights.truncate(MAX_LIGHTS);
@@ -191,7 +219,7 @@ fn gather(lights: impl IntoIterator<Item = (Vec2, Light)>, seconds: f32) -> Sour
             color: (light.color.to_vec3() * brightness).extend(0.0),
         };
     }
-    Sources {
+    Lights {
         count: UVec4::new(lights.len() as u32, 0, 0, 0),
         sources,
     }
