@@ -1,4 +1,4 @@
-//! The screen between two waves, where the player buys spells and arranges them before
+//! The screen between two waves, where the player spends gold and arranges spells before
 //! starting the next one.
 
 use bevy::{
@@ -13,8 +13,11 @@ use bevy::{
 use super::{
     Phase,
     bag::Bag,
+    combat::Health,
     gold::Gold,
+    items::Item,
     menus::{leave, panel},
+    player::{Player, Stats},
     shop::Shop,
     spell::Spell,
     wand::Wand,
@@ -37,7 +40,7 @@ fn add_rows(app: &mut App) {
         .add_observer(lay_out_shop)
         .add_systems(
             Update,
-            (fill_slots, fill_offers).run_if(in_state(Phase::Break)),
+            (fill_slots, fill_offers, update_stats_readout).run_if(in_state(Phase::Break)),
         );
 }
 
@@ -56,8 +59,22 @@ enum Slot {
     Bag(usize),
 }
 
-#[derive(Component)]
-struct Offer(usize);
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+enum Offer {
+    Spell(usize),
+    Item,
+}
+
+#[derive(Component, Default, Clone)]
+struct StatsReadout;
+
+struct Card {
+    name: &'static str,
+    description: &'static str,
+    price: u32,
+    color: Color,
+    affordable: bool,
+}
 
 #[derive(Component)]
 struct SpellTile;
@@ -69,7 +86,10 @@ fn show_workshop(mut commands: Commands) {
         Children [
             Text("Wave survived")
             --
-            @caption("Shop: click a spell to buy it")
+            @caption("")
+            StatsReadout
+            --
+            @caption("Shop: click a spell or an item to buy it, items work at once")
             --
             ShopRow
             Node { column_gap: px(8) }
@@ -135,13 +155,14 @@ fn spawn_slot(commands: &mut Commands, row: Entity, slot: Slot) {
 }
 
 fn lay_out_shop(row: On<Add<ShopRow>>, shop: Res<Shop>, mut commands: Commands) {
-    for index in 0..shop.offers().len() {
+    let spells = (0..shop.spells().len()).map(Offer::Spell);
+    for offer in spells.chain([Offer::Item]) {
         commands
             .spawn((
-                Offer(index),
+                offer,
                 Node {
-                    width: percent(32),
-                    height: px(96),
+                    width: percent(24),
+                    height: px(108),
                     padding: px(8).all(),
                     flex_direction: FlexDirection::Column,
                     row_gap: px(4),
@@ -189,29 +210,67 @@ fn fill_offers(
         if !shop.is_changed() && !gold.is_changed() && !bag.is_changed() && !offer.is_added() {
             continue;
         }
-        let mut card = commands.entity(entity);
-        card.despawn_children();
-        let Some(spell) = shop.offers()[offer.0] else {
-            card.insert((
+        let card = match *offer {
+            Offer::Spell(place) => shop.spells()[place]
+                .map(|spell| spell_card(spell, shop.can_buy_spell(place, *gold, &bag))),
+            Offer::Item => shop
+                .item()
+                .map(|item| item_card(item, shop.can_buy_item(*gold))),
+        };
+        let mut place = commands.entity(entity);
+        place.despawn_children();
+        let Some(card) = card else {
+            place.insert((
                 BackgroundColor(Color::srgb(0.08, 0.08, 0.1)),
                 children![card_text("Sold", 14.0, Color::srgb(0.6, 0.6, 0.6))],
             ));
             continue;
         };
-        let (background, ink) = if shop.can_buy(offer.0, *gold, &bag) {
-            (tile_color(spell), Color::BLACK)
+        let (background, ink) = if card.affordable {
+            (card.color, Color::BLACK)
         } else {
             (Color::srgb(0.2, 0.2, 0.22), Color::srgb(0.65, 0.65, 0.65))
         };
-        card.insert((
+        place.insert((
             BackgroundColor(background),
             children![
-                card_text(spell.name(), 16.0, ink),
-                card_text(spell.description(), 12.0, ink),
-                card_text(format!("{} gold", spell.price()), 14.0, ink),
+                card_text(card.name, 16.0, ink),
+                card_text(card.description, 12.0, ink),
+                card_text(format!("{} gold", card.price), 14.0, ink),
             ],
         ));
     }
+}
+
+fn spell_card(spell: Spell, affordable: bool) -> Card {
+    Card {
+        name: spell.name(),
+        description: spell.description(),
+        price: spell.price(),
+        color: tile_color(spell),
+        affordable,
+    }
+}
+
+fn item_card(item: Item, affordable: bool) -> Card {
+    Card {
+        name: item.name(),
+        description: item.description(),
+        price: item.price(),
+        color: Color::srgb(0.9, 0.9, 0.85),
+        affordable,
+    }
+}
+
+fn update_stats_readout(
+    player: Single<(&Health, &Stats), With<Player>>,
+    mut readout: Single<&mut Text, With<StatsReadout>>,
+) {
+    let (health, stats) = *player;
+    readout.set_if_neq(Text(format!(
+        "You: maximum health {:.0}, speed {:.0}, pick-up reach {:.0}",
+        health.max, stats.speed, stats.reach
+    )));
 }
 
 fn card_text(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
@@ -303,9 +362,13 @@ fn buy_offer(
     mut shop: ResMut<Shop>,
     mut gold: ResMut<Gold>,
     mut bag: ResMut<Bag>,
+    player: Single<(&mut Health, &mut Stats), With<Player>>,
 ) {
-    if let Ok(offer) = offers.get(click.entity) {
-        shop.buy(offer.0, &mut gold, &mut bag);
+    let (mut health, mut stats) = player.into_inner();
+    match offers.get(click.entity) {
+        Ok(&Offer::Spell(place)) => shop.buy_spell(place, &mut gold, &mut bag),
+        Ok(Offer::Item) => shop.buy_item(&mut gold, &mut health, &mut stats),
+        Err(_) => {}
     }
 }
 
@@ -321,17 +384,24 @@ mod tests {
     };
 
     use super::*;
-    use crate::gameplay::{
-        bag::BagPlugin,
-        gold::GoldPlugin,
-        player::PlayerPlugin,
-        shop::ShopPlugin,
-        testing::{playing, run_frames},
-        wand::WandPlugin,
+    use crate::{
+        gameplay::{
+            bag::BagPlugin,
+            gold::GoldPlugin,
+            hud::HudPlugin,
+            player::PlayerPlugin,
+            shop::ShopPlugin,
+            testing::{playing, run_frames},
+            wand::WandPlugin,
+            waves::WavesPlugin,
+        },
+        screens::Screen,
     };
 
     fn at_the_workshop() -> App {
         let mut app = playing((
+            HudPlugin,
+            WavesPlugin,
             PlayerPlugin,
             WandPlugin,
             BagPlugin,
@@ -345,6 +415,7 @@ mod tests {
         app.world_mut().spawn(WandRow);
         app.world_mut().spawn(BagRow);
         app.world_mut().spawn(ShopRow);
+        app.world_mut().spawn((StatsReadout, Text::default()));
         run_frames(&mut app, 2);
         app
     }
@@ -406,6 +477,58 @@ mod tests {
         run_frames(app, 1);
     }
 
+    fn card_of(app: &mut App, wanted: Offer) -> Entity {
+        app.world_mut()
+            .query::<(Entity, &Offer)>()
+            .iter(app.world())
+            .find(|(_, offer)| **offer == wanted)
+            .unwrap()
+            .0
+    }
+
+    fn click(app: &mut App, offer: Offer) {
+        let entity = card_of(app, offer);
+        app.world_mut().trigger(PointerClick {
+            entity,
+            pointer: mouse(),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+            duration: std::time::Duration::ZERO,
+            count: 1,
+        });
+        run_frames(app, 1);
+    }
+
+    fn item_card_shown(app: &mut App) -> (Vec<String>, Color) {
+        let card = card_of(app, Offer::Item);
+        let lines = app.world().get::<Children>(card).unwrap().iter();
+        (
+            lines
+                .map(|line| app.world().get::<Text>(line).unwrap().0.clone())
+                .collect(),
+            app.world().get::<BackgroundColor>(card).unwrap().0,
+        )
+    }
+
+    fn stats_shown(app: &mut App) -> String {
+        app.world_mut()
+            .query_filtered::<&Text, With<StatsReadout>>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone()
+    }
+
+    fn health_readout(app: &mut App) -> String {
+        app.world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .find(|text| text.0.starts_with("Health"))
+            .unwrap()
+            .0
+            .clone()
+    }
+
     #[test]
     fn the_slots_show_what_the_wand_holds() {
         let mut app = at_the_workshop();
@@ -455,29 +578,81 @@ mod tests {
     fn a_clicked_offer_is_bought_and_can_be_dragged_into_the_wand() {
         let mut app = at_the_workshop();
         app.insert_resource(Gold(1000));
-        let offered = app.world().resource::<Shop>().offers()[1];
-        let entity = app
-            .world_mut()
-            .query::<(Entity, &Offer)>()
-            .iter(app.world())
-            .find(|(_, offer)| offer.0 == 1)
-            .unwrap()
-            .0;
-        app.world_mut().trigger(PointerClick {
-            entity,
-            pointer: mouse(),
-            button: PointerButton::Primary,
-            hit: HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
-            duration: std::time::Duration::ZERO,
-            count: 1,
-        });
-        run_frames(&mut app, 1);
+        let offered = app.world().resource::<Shop>().spells()[1];
+        click(&mut app, Offer::Spell(1));
         assert_eq!(app.world().resource::<Bag>().places()[0], offered);
         assert!(app.world().resource::<Gold>().0 < 1000);
 
         drag(&mut app, Slot::Bag(0), Slot::Wand(3));
         assert_eq!(wand_slots(&mut app)[3], offered);
         assert_eq!(app.world().resource::<Bag>().places()[0], None);
+    }
+
+    #[test]
+    fn a_heart_lasts_into_the_next_wave_but_not_into_the_next_run() {
+        let mut app = at_the_workshop();
+        app.insert_resource(Shop::selling(Item::Heart));
+        app.insert_resource(Gold(Item::Heart.price()));
+        click(&mut app, Offer::Item);
+        app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(Phase::Fighting);
+        run_frames(&mut app, 2);
+        assert_eq!(health_readout(&mut app), "Health 120/120");
+
+        app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(Phase::Lost);
+        run_frames(&mut app, 1);
+        app.world_mut()
+            .resource_mut::<NextState<Screen>>()
+            .set(Screen::Gameplay);
+        app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(Phase::Fighting);
+        run_frames(&mut app, 2);
+        assert_eq!(health_readout(&mut app), "Health 100/100");
+    }
+
+    #[test]
+    fn the_break_shows_what_the_player_is_capable_of() {
+        let mut app = at_the_workshop();
+        assert_eq!(
+            stats_shown(&mut app),
+            "You: maximum health 100, speed 260, pick-up reach 16"
+        );
+        app.insert_resource(Gold(1000));
+        for item in Item::ALL {
+            app.insert_resource(Shop::selling(item));
+            click(&mut app, Offer::Item);
+        }
+        run_frames(&mut app, 1);
+        assert_eq!(
+            stats_shown(&mut app),
+            "You: maximum health 120, speed 286, pick-up reach 46"
+        );
+    }
+
+    #[test]
+    fn an_item_card_shows_its_offer_and_greys_out_when_the_gold_is_short() {
+        let mut app = at_the_workshop();
+        app.insert_resource(Shop::selling(Item::Magnet));
+        app.insert_resource(Gold(8));
+        run_frames(&mut app, 1);
+        let (lines, affordable) = item_card_shown(&mut app);
+        assert_eq!(
+            lines,
+            ["Magnet", "Picks up gold from 30 further away", "8 gold"]
+        );
+        app.insert_resource(Gold(7));
+        run_frames(&mut app, 1);
+        let (still, short) = item_card_shown(&mut app);
+        assert_eq!(still, lines);
+        assert_ne!(short, affordable);
+
+        app.insert_resource(Gold(8));
+        click(&mut app, Offer::Item);
+        assert_eq!(item_card_shown(&mut app).0, ["Sold"]);
     }
 
     #[test]

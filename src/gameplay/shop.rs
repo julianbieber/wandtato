@@ -2,9 +2,11 @@
 
 use bevy::{prelude::*, time::Real};
 
-use super::{Phase, bag::Bag, gold::Gold, spell::Spell};
+use super::{
+    Phase, bag::Bag, combat::Health, gold::Gold, items::Item, player::Stats, spell::Spell,
+};
 
-const OFFERS: usize = 3;
+const SPELLS: usize = 3;
 
 pub struct ShopPlugin;
 
@@ -17,41 +19,80 @@ impl Plugin for ShopPlugin {
 
 /// The offers on the shelf, all replaced after every wave.
 #[derive(Resource, Default)]
-pub struct Shop([Option<Spell>; OFFERS]);
+pub struct Shop {
+    spells: [Option<Spell>; SPELLS],
+    item: Option<Item>,
+}
 
 impl Shop {
-    /// The offers in shelf order; a sold one leaves `None` in its place.
-    pub fn offers(&self) -> &[Option<Spell>] {
-        &self.0
+    /// The spells in shelf order; a sold one leaves `None` in its place.
+    pub fn spells(&self) -> &[Option<Spell>] {
+        &self.spells
     }
 
-    /// Whether [`Self::buy`] would go through.
-    pub fn can_buy(&self, offer: usize, gold: Gold, bag: &Bag) -> bool {
-        self.0[offer].is_some_and(|spell| gold.0 >= spell.price()) && bag.free_place().is_some()
+    /// The item, or `None` once it is sold.
+    pub fn item(&self) -> Option<Item> {
+        self.item
     }
 
-    /// Pays for an offer and puts its spell in the bag. Changes nothing if the offer
-    /// is sold, the gold is short or the bag is full.
-    pub fn buy(&mut self, offer: usize, gold: &mut Gold, bag: &mut Bag) {
-        if !self.can_buy(offer, *gold, bag) {
+    /// Whether [`Self::buy_spell`] would go through.
+    pub fn can_buy_spell(&self, place: usize, gold: Gold, bag: &Bag) -> bool {
+        self.spells[place].is_some_and(|spell| gold.0 >= spell.price())
+            && bag.free_place().is_some()
+    }
+
+    /// Whether [`Self::buy_item`] would go through.
+    pub fn can_buy_item(&self, gold: Gold) -> bool {
+        self.item.is_some_and(|item| gold.0 >= item.price())
+    }
+
+    /// Pays for a spell and puts it in the bag. Changes nothing if the spell is sold,
+    /// the gold is short or the bag is full.
+    pub fn buy_spell(&mut self, place: usize, gold: &mut Gold, bag: &mut Bag) {
+        if !self.can_buy_spell(place, *gold, bag) {
             return;
         }
-        if let (Some(spell), Some(place)) = (self.0[offer].take(), bag.free_place()) {
+        if let (Some(spell), Some(free)) = (self.spells[place].take(), bag.free_place()) {
             gold.0 -= spell.price();
-            bag.put(place, Some(spell));
+            bag.put(free, Some(spell));
+        }
+    }
+
+    /// Pays for the item and applies it to the body. Changes nothing if the item is
+    /// sold or the gold is short.
+    pub fn buy_item(&mut self, gold: &mut Gold, health: &mut Health, stats: &mut Stats) {
+        if !self.can_buy_item(*gold) {
+            return;
+        }
+        if let Some(item) = self.item.take() {
+            gold.0 -= item.price();
+            item.apply(health, stats);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn selling(item: Item) -> Self {
+        Self {
+            item: Some(item),
+            ..default()
         }
     }
 }
 
 fn restock(time: Res<Time<Real>>, mut shop: ResMut<Shop>) {
-    shop.0 = draw_offers(time.elapsed().as_nanos() as u64).map(Some);
+    *shop = draw_shelf(time.elapsed().as_nanos() as u64);
 }
 
-fn draw_offers(seed: u64) -> [Spell; OFFERS] {
-    std::array::from_fn(|place| {
-        let roll = split_mix(seed.wrapping_add(split_mix(place as u64)));
-        Spell::ALL[(roll % Spell::ALL.len() as u64) as usize]
-    })
+fn draw_shelf(seed: u64) -> Shop {
+    Shop {
+        spells: std::array::from_fn(|place| Some(draw(&Spell::ALL, seed, place))),
+        item: Some(draw(&Item::ALL, seed, SPELLS)),
+    }
+}
+
+fn draw<T: Copy>(from: &[T], seed: u64, place: usize) -> T {
+    let roll = split_mix(seed.wrapping_add(split_mix(place as u64)));
+    from[(roll % from.len() as u64) as usize]
 }
 
 fn split_mix(value: u64) -> u64 {
@@ -67,50 +108,87 @@ mod tests {
     use crate::gameplay::testing::{playing, run_frames};
 
     fn shelf() -> Shop {
-        Shop([Some(Spell::Spark), Some(Spell::DoubleCast), None])
+        Shop {
+            spells: [Some(Spell::Spark), Some(Spell::DoubleCast), None],
+            item: Some(Item::Heart),
+        }
     }
 
     #[test]
     fn buying_moves_the_spell_to_the_bag_for_its_price() {
         let (mut shop, mut bag) = (shelf(), Bag::default());
         let mut gold = Gold(Spell::DoubleCast.price() + 1);
-        shop.buy(1, &mut gold, &mut bag);
+        shop.buy_spell(1, &mut gold, &mut bag);
         assert_eq!(gold, Gold(1));
         assert_eq!(bag.places()[0], Some(Spell::DoubleCast));
-        assert_eq!(shop.offers(), [Some(Spell::Spark), None, None]);
+        assert_eq!(shop.spells(), [Some(Spell::Spark), None, None]);
     }
 
     #[test]
     fn too_little_gold_buys_nothing() {
         let (mut shop, mut bag) = (shelf(), Bag::default());
         let mut gold = Gold(Spell::Spark.price() - 1);
-        shop.buy(0, &mut gold, &mut bag);
+        shop.buy_spell(0, &mut gold, &mut bag);
         assert_eq!(gold, Gold(Spell::Spark.price() - 1));
         assert_eq!(bag.free_place(), Some(0));
-        assert_eq!(shop.offers()[0], Some(Spell::Spark));
+        assert_eq!(shop.spells()[0], Some(Spell::Spark));
     }
 
     #[test]
     fn a_full_bag_or_a_sold_offer_costs_nothing() {
         let (mut shop, mut bag) = (shelf(), Bag::default());
         let mut gold = Gold(1000);
-        shop.buy(2, &mut gold, &mut bag);
+        shop.buy_spell(2, &mut gold, &mut bag);
         while let Some(place) = bag.free_place() {
             bag.put(place, Some(Spell::Spark));
         }
-        shop.buy(0, &mut gold, &mut bag);
+        shop.buy_spell(0, &mut gold, &mut bag);
         assert_eq!(gold, Gold(1000));
-        assert_eq!(shop.offers()[0], Some(Spell::Spark));
+        assert_eq!(shop.spells()[0], Some(Spell::Spark));
+    }
+
+    #[test]
+    fn an_item_is_sold_once_and_works_at_once() {
+        let mut shop = shelf();
+        let (mut health, mut stats) = (Health::full(100.0), Stats::default());
+        let mut gold = Gold(2 * Item::Heart.price());
+        for _ in 0..2 {
+            shop.buy_item(&mut gold, &mut health, &mut stats);
+            assert_eq!(gold, Gold(Item::Heart.price()));
+            assert_eq!(health, Health::full(120.0));
+            assert_eq!(shop.item(), None);
+        }
+        assert_eq!(shop.spells(), shelf().spells());
+    }
+
+    #[test]
+    fn too_little_gold_buys_no_item() {
+        let mut shop = shelf();
+        let (mut health, mut stats) = (Health::full(100.0), Stats::default());
+        let mut gold = Gold(Item::Heart.price() - 1);
+        shop.buy_item(&mut gold, &mut health, &mut stats);
+        assert_eq!(gold, Gold(Item::Heart.price() - 1));
+        assert_eq!(health, Health::full(100.0));
+        assert_eq!(shop.item(), Some(Item::Heart));
     }
 
     #[test]
     fn every_spell_is_offered_sooner_or_later_in_every_place() {
         for coarseness in [1, 100_000] {
-            let draws: Vec<_> = (0..200).map(|i| draw_offers(i * coarseness)).collect();
-            for place in 0..OFFERS {
+            let draws: Vec<_> = (0..200).map(|i| draw_shelf(i * coarseness)).collect();
+            for place in 0..SPELLS {
                 for spell in Spell::ALL {
-                    assert!(draws.iter().any(|offers| offers[place] == spell));
+                    assert!(draws.iter().any(|shop| shop.spells[place] == Some(spell)));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn every_item_is_offered_sooner_or_later() {
+        for coarseness in [1, 100_000] {
+            for item in Item::ALL {
+                assert!((0..200).any(|i| draw_shelf(i * coarseness).item == Some(item)));
             }
         }
     }
@@ -119,13 +197,14 @@ mod tests {
     fn the_shelf_is_full_again_after_every_wave() {
         let mut app = playing(ShopPlugin);
         for _ in 0..2 {
-            app.world_mut().resource_mut::<Shop>().0 = [None; OFFERS];
+            app.insert_resource(Shop::default());
             app.world_mut()
                 .resource_mut::<NextState<Phase>>()
                 .set(Phase::Break);
             run_frames(&mut app, 1);
             let shop = app.world().resource::<Shop>();
-            assert!(shop.offers().iter().all(Option::is_some));
+            assert!(shop.spells().iter().all(Option::is_some));
+            assert!(shop.item().is_some());
             app.world_mut()
                 .resource_mut::<NextState<Phase>>()
                 .set(Phase::Fighting);
