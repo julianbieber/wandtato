@@ -1,14 +1,24 @@
-//! What the player and the enemies look like: their pictures, how they turn and step,
-//! and the eyes that show in the dark. Changes nothing about how a fight goes.
+//! What everything that moves or lies in the arena looks like: the pictures, how bodies
+//! turn and step, and what of them shows in the dark. Changes nothing about how a fight
+//! goes.
 
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::{
     asset::{embedded_asset, load_embedded_asset},
     prelude::*,
+    sprite::Anchor,
 };
 
-use super::{Pause, Step, combat::Radius, enemy::Kind, player::Player};
+use super::{
+    Pause, Step,
+    bolt::Bolt,
+    combat::Radius,
+    enemy::Kind,
+    gold::GoldPiece,
+    player::Player,
+    projectile::{Explosion, Projectile},
+};
 
 const PIXELS_PER_UNIT: f32 = 2.0;
 const STEPS: [f32; 4] = [0.0, 1.0, 0.0, 2.0];
@@ -28,8 +38,35 @@ const LANTERN_AT: Vec2 = Vec2::new(0.75, -0.56);
 const LANTERN_SIZE: f32 = 17.0;
 const LANTERN_COLOR: LinearRgba = LinearRgba::rgb(3.0, 1.3, 0.25);
 
-/// Draws every player and enemy that is spawned as a creature, in the colour its
-/// `Sprite` has. Needs the asset server.
+const SPARK_LENGTH: f32 = 6.0;
+const BOMB_LENGTH: f32 = 3.0;
+const BOLT_LENGTH: f32 = 4.0;
+const EXPLOSION_Z: f32 = 1.9;
+const SHOT_Z: f32 = 2.1;
+const BOLT_Z: f32 = 2.2;
+
+const EXPLOSION_TEXELS: f32 = 160.0;
+const EXPLOSION_FRAMES: f32 = 5.0;
+const EXPLOSION_OPACITY: f32 = 0.8;
+
+const FUSE_AT: Vec2 = Vec2::new(-1.8, 0.0);
+const FUSE_SIZE: f32 = 13.0;
+const FUSE_COLOR: LinearRgba = LinearRgba::rgb(3.0, 1.1, 0.15);
+const FUSE: Shimmer = Shimmer {
+    speed: 31.0,
+    least: 0.4,
+    phase: 0.0,
+};
+
+const GLINT_AT: Vec2 = Vec2::new(-0.35, 0.4);
+const GLINT_SIZE: f32 = 20.0;
+const GLINT_COLOR: LinearRgba = LinearRgba::rgb(1.6, 1.1, 0.4);
+const GLINT_SPEED: f32 = 2.6;
+const GLINT_LEAST: f32 = 0.35;
+
+/// Gives every player, enemy, projectile, bolt, explosion and piece of gold that is
+/// spawned its picture. Creatures and bolts keep the colour of their `Sprite`. Needs
+/// the asset server.
 pub struct LooksPlugin;
 
 impl Plugin for LooksPlugin {
@@ -40,14 +77,23 @@ impl Plugin for LooksPlugin {
         embedded_asset!(app, "looks/spitter.png");
         embedded_asset!(app, "looks/player.png");
         embedded_asset!(app, "looks/glow.png");
+        embedded_asset!(app, "looks/spark.png");
+        embedded_asset!(app, "looks/bomb.png");
+        embedded_asset!(app, "looks/bolt.png");
+        embedded_asset!(app, "looks/coin.png");
+        embedded_asset!(app, "looks/glint.png");
+        embedded_asset!(app, "looks/explosion.png");
         app.init_resource::<Pictures>()
             .add_observer(dress_player)
             .add_observer(dress_enemy)
+            .add_observer(dress_projectile)
+            .add_observer(dress_bolt)
+            .add_observer(dress_explosion)
+            .add_observer(dress_gold)
             .add_systems(
                 Update,
-                (walk, glare)
-                    .chain()
-                    .after(Step::Move)
+                ((walk, (glare, shimmer)).chain(), burn, point_ahead)
+                    .after(Step::Collide)
                     .run_if(in_state(Pause::Running)),
             );
     }
@@ -61,6 +107,12 @@ struct Pictures {
     spitter: Handle<Image>,
     player: Handle<Image>,
     glow: Handle<Image>,
+    spark: Handle<Image>,
+    bomb: Handle<Image>,
+    bolt: Handle<Image>,
+    coin: Handle<Image>,
+    glint: Handle<Image>,
+    explosion: Handle<Image>,
 }
 
 impl FromWorld for Pictures {
@@ -73,6 +125,12 @@ impl FromWorld for Pictures {
             spitter: load_embedded_asset!(assets, "looks/spitter.png"),
             player: load_embedded_asset!(assets, "looks/player.png"),
             glow: load_embedded_asset!(assets, "looks/glow.png"),
+            spark: load_embedded_asset!(assets, "looks/spark.png"),
+            bomb: load_embedded_asset!(assets, "looks/bomb.png"),
+            bolt: load_embedded_asset!(assets, "looks/bolt.png"),
+            coin: load_embedded_asset!(assets, "looks/coin.png"),
+            glint: load_embedded_asset!(assets, "looks/glint.png"),
+            explosion: load_embedded_asset!(assets, "looks/explosion.png"),
         }
     }
 }
@@ -277,6 +335,128 @@ fn dress_enemy(
         });
 }
 
+#[derive(Component, Clone, Copy)]
+struct Shimmer {
+    speed: f32,
+    least: f32,
+    phase: f32,
+}
+
+fn dress_projectile(
+    added: On<Add<Projectile>>,
+    pictures: Res<Pictures>,
+    mut projectiles: Query<(
+        &Projectile,
+        &Radius,
+        &mut Sprite,
+        &mut Anchor,
+        &mut Transform,
+    )>,
+    mut commands: Commands,
+) {
+    let Ok((projectile, radius, mut sprite, mut anchor, mut transform)) =
+        projectiles.get_mut(added.entity)
+    else {
+        return;
+    };
+    let (picture, length) = if projectile.explodes() {
+        (&pictures.bomb, BOMB_LENGTH)
+    } else {
+        (&pictures.spark, SPARK_LENGTH)
+    };
+    sprite.image = picture.clone();
+    sprite.color = Color::WHITE;
+    (sprite.custom_size, *anchor) = head_first(length, radius.0);
+    transform.translation.z = SHOT_Z;
+    transform.rotation = heading(projectile.velocity);
+    if projectile.explodes() {
+        commands.entity(added.entity).with_child((
+            FUSE,
+            glow(
+                &pictures,
+                FUSE_AT * radius.0,
+                SHOT_Z,
+                Vec2::splat(FUSE_SIZE),
+                FUSE_COLOR,
+            ),
+        ));
+    }
+}
+
+fn dress_bolt(
+    added: On<Add<Bolt>>,
+    pictures: Res<Pictures>,
+    mut bolts: Query<(&Bolt, &Radius, &mut Sprite, &mut Anchor, &mut Transform)>,
+) {
+    let Ok((bolt, radius, mut sprite, mut anchor, mut transform)) = bolts.get_mut(added.entity)
+    else {
+        return;
+    };
+    sprite.image = pictures.bolt.clone();
+    (sprite.custom_size, *anchor) = head_first(BOLT_LENGTH, radius.0);
+    transform.translation.z = BOLT_Z;
+    transform.rotation = heading(bolt.velocity);
+}
+
+fn dress_explosion(
+    added: On<Add<Explosion>>,
+    pictures: Res<Pictures>,
+    mut explosions: Query<(&mut Sprite, &mut Transform), With<Explosion>>,
+) {
+    let Ok((mut sprite, mut transform)) = explosions.get_mut(added.entity) else {
+        return;
+    };
+    sprite.image = pictures.explosion.clone();
+    sprite.color = Color::WHITE.with_alpha(EXPLOSION_OPACITY);
+    sprite.rect = Some(flames(0.0));
+    transform.translation.z = EXPLOSION_Z;
+    transform.rotation = Quat::from_rotation_z(added.entity.index_u32() as f32);
+}
+
+fn dress_gold(
+    added: On<Add<GoldPiece>>,
+    pictures: Res<Pictures>,
+    mut pieces: Query<(&Radius, &mut Sprite, &Transform), With<GoldPiece>>,
+    mut commands: Commands,
+) {
+    let Ok((radius, mut sprite, transform)) = pieces.get_mut(added.entity) else {
+        return;
+    };
+    sprite.image = pictures.coin.clone();
+    sprite.color = Color::WHITE;
+    let shimmer = Shimmer {
+        speed: GLINT_SPEED,
+        least: GLINT_LEAST,
+        phase: added.entity.index_u32() as f32,
+    };
+    let mut glint = Sprite::from_image(pictures.glint.clone());
+    glint.color = GLINT_COLOR.into();
+    glint.custom_size = Some(Vec2::splat(GLINT_SIZE));
+    let at = (GLINT_AT * radius.0).extend(ABOVE_DARKNESS - transform.translation.z);
+    commands
+        .entity(added.entity)
+        .with_child((shimmer, glint, Transform::from_translation(at)));
+}
+
+fn head_first(length: f32, radius: f32) -> (Option<Vec2>, Anchor) {
+    (
+        Some(Vec2::new(length, 2.0) * radius),
+        Anchor(Vec2::new(0.5 - 1.0 / length, 0.0)),
+    )
+}
+
+fn heading(velocity: Vec2) -> Quat {
+    Quat::from_rotation_z(velocity.to_angle())
+}
+
+fn flames(burnt: f32) -> Rect {
+    let frame = (burnt * EXPLOSION_FRAMES)
+        .floor()
+        .min(EXPLOSION_FRAMES - 1.0);
+    let corner = Vec2::new(frame * EXPLOSION_TEXELS, 0.0);
+    Rect::from_corners(corner, corner + EXPLOSION_TEXELS)
+}
+
 fn glow(pictures: &Pictures, at: Vec2, body_z: f32, size: Vec2, color: LinearRgba) -> impl Bundle {
     (
         Sprite {
@@ -315,24 +495,55 @@ fn walk(
     }
 }
 
-fn glare(
-    time: Res<Time>,
-    bodies: Query<(&Transform, &Radius), With<Gait>>,
-    mut eyes: Query<(&Eye, &ChildOf, &mut Sprite)>,
-) {
+fn point_ahead(mut projectiles: Query<(&mut Transform, &Projectile)>) {
+    for (mut transform, projectile) in &mut projectiles {
+        transform.rotation = heading(projectile.velocity);
+    }
+}
+
+fn burn(mut explosions: Query<(&mut Sprite, &Explosion)>) {
+    for (mut sprite, explosion) in &mut explosions {
+        sprite.rect = Some(flames(explosion.burnt()));
+    }
+}
+
+type Bodies<'w, 's> = Query<'w, 's, (&'static Transform, &'static Radius), With<Gait>>;
+
+fn glare(time: Res<Time>, bodies: Bodies, mut eyes: Query<(&Eye, &ChildOf, &mut Sprite)>) {
     for (eye, body, mut sprite) in &mut eyes {
         let Ok((body, _)) = bodies.get(body.parent()) else {
             continue;
         };
-        let at = body.transform_point(eye.at.extend(0.0)).truncate();
-        let seen = bodies
-            .iter()
-            .filter(|(other, _)| other.translation.z > body.translation.z)
-            .map(|(other, radius)| uncovered(other.translation.truncate().distance(at), radius.0))
-            .fold(1.0, f32::min);
         let is_open = (time.elapsed_secs() + eye.blink) % BLINK_EVERY > BLINK_TIME;
+        let seen = seen(body, eye.at, &bodies);
         sprite.color.set_alpha(if is_open { seen } else { 0.0 });
     }
+}
+
+fn shimmer(
+    time: Res<Time>,
+    bodies: Bodies,
+    owners: Query<&Transform>,
+    mut lights: Query<(&Shimmer, &ChildOf, &Transform, &mut Sprite)>,
+) {
+    for (shimmer, owner, at, mut sprite) in &mut lights {
+        let Ok(owner) = owners.get(owner.parent()) else {
+            continue;
+        };
+        let wave = 0.5 + 0.5 * (time.elapsed_secs() * shimmer.speed + shimmer.phase).sin();
+        let brightness = shimmer.least + (1.0 - shimmer.least) * wave;
+        let seen = seen(owner, at.translation.truncate(), &bodies);
+        sprite.color.set_alpha(brightness * seen);
+    }
+}
+
+fn seen(owner: &Transform, at: Vec2, bodies: &Bodies) -> f32 {
+    let at = owner.transform_point(at.extend(0.0)).truncate();
+    bodies
+        .iter()
+        .filter(|(other, _)| other.translation.z > owner.translation.z)
+        .map(|(other, radius)| uncovered(other.translation.truncate().distance(at), radius.0))
+        .fold(1.0, f32::min)
 }
 
 fn uncovered(distance: f32, radius: f32) -> f32 {
@@ -348,10 +559,14 @@ mod tests {
 
     use super::*;
     use crate::gameplay::{
+        bolt::bolt,
         combat::{CombatPlugin, Hit},
         enemy::{Enemy, EnemyPlugin, enemy_of_kind},
         feedback::FeedbackPlugin,
+        gold::gold_piece,
         player::PlayerPlugin,
+        projectile::{ProjectilePlugin, release},
+        spell::{Spell, next_cast},
         testing::{FRAME, playing, run_frames},
     };
 
@@ -369,6 +584,7 @@ mod tests {
             CombatPlugin,
             PlayerPlugin,
             EnemyPlugin,
+            ProjectilePlugin,
             FeedbackPlugin,
             LooksPlugin,
         ))
@@ -467,6 +683,165 @@ mod tests {
                 assert!(filled.min_element() > 0.75, "{radius} {step} {filled}");
             }
         }
+    }
+
+    fn shape(picture: &Image, frame: URect) -> URect {
+        let mut shape = URect::EMPTY;
+        for x in frame.min.x..frame.max.x {
+            for y in frame.min.y..frame.max.y {
+                if picture.get_color_at(x, y).unwrap().alpha() > 0.5 {
+                    shape = shape.union(URect::new(x, y, x + 1, y + 1));
+                }
+            }
+        }
+        shape
+    }
+
+    fn cast(app: &mut App, spell: Spell, from: Vec2, direction: Vec2) -> Entity {
+        let shots = next_cast(&[Some(spell)], 0).unwrap().shots;
+        release(shots, from, direction, &mut app.world_mut().commands());
+        app.world_mut().flush();
+        only::<Projectile>(app)
+    }
+
+    fn only<C: Component>(app: &mut App) -> Entity {
+        app.world_mut()
+            .query_filtered::<Entity, With<C>>()
+            .single(app.world())
+            .unwrap()
+    }
+
+    fn sprite(app: &App, entity: Entity) -> &Sprite {
+        app.world().get::<Sprite>(entity).unwrap()
+    }
+
+    fn glint(app: &mut App) -> f32 {
+        app.world_mut()
+            .query_filtered::<&Sprite, With<Shimmer>>()
+            .single(app.world())
+            .unwrap()
+            .color
+            .alpha()
+    }
+
+    #[test]
+    fn the_head_of_everything_that_flies_is_as_large_as_it_hits_and_sits_where_it_is() {
+        for (bytes, length) in [
+            (include_bytes!("looks/spark.png").as_slice(), SPARK_LENGTH),
+            (include_bytes!("looks/bomb.png").as_slice(), BOMB_LENGTH),
+            (include_bytes!("looks/bolt.png").as_slice(), BOLT_LENGTH),
+        ] {
+            let picture = picture(bytes);
+            let size = picture.size_f32();
+            let radius = size.y / 2.0;
+            let (drawn, anchor) = head_first(length, radius);
+            assert_eq!(drawn, Some(size));
+            let centre = (anchor.0.x + 0.5) * size.x;
+            assert!((centre - (size.x - radius)).abs() < 0.01, "{centre}");
+            let shape = shape(&picture, picture_frame(&picture));
+            assert!(shape.height() as f32 > 0.75 * size.y, "{length}");
+            assert!(shape.max.x as f32 > centre + 0.75 * radius, "{length}");
+        }
+    }
+
+    fn picture_frame(picture: &Image) -> URect {
+        URect::from_corners(UVec2::ZERO, picture.size())
+    }
+
+    #[test]
+    fn an_explosion_reaches_as_far_as_its_blast_and_is_no_square() {
+        let picture = picture(include_bytes!("looks/explosion.png"));
+        assert_eq!(picture.width() as f32, flames(1.0).max.x);
+        let frame = flames(0.0).as_urect();
+        let shape = shape(&picture, frame);
+        assert!(shape.size().min_element() as f32 > 0.85 * EXPLOSION_TEXELS);
+        for corner in [frame.min, frame.max - 1] {
+            assert_eq!(
+                picture.get_color_at(corner.x, corner.y).unwrap().alpha(),
+                0.0
+            );
+        }
+    }
+
+    #[test]
+    fn a_coin_fills_the_circle_it_is_picked_up_in() {
+        let picture = picture(include_bytes!("looks/coin.png"));
+        let frame = picture_frame(&picture);
+        assert!(shape(&picture, frame).height() as f32 > 0.85 * frame.height() as f32);
+    }
+
+    #[test]
+    fn spark_bomb_bolt_and_gold_each_have_a_picture_of_their_own() {
+        let mut app = fight();
+        let spark = cast(&mut app, Spell::Spark, FAR, Vec2::X);
+        let mut images = vec![sprite(&app, spark).image.clone()];
+        app.world_mut().despawn(spark);
+        let bomb = cast(&mut app, Spell::Bomb, FAR, Vec2::X);
+        let bolt = app.world_mut().spawn(bolt(1.0, FAR, Vec2::ZERO)).id();
+        let gold = app.world_mut().spawn(gold_piece(FAR)).id();
+        for entity in [bomb, bolt, gold] {
+            let image = sprite(&app, entity).image.clone();
+            assert!(!images.contains(&image));
+            images.push(image);
+        }
+        assert!(!images.contains(&Handle::default()));
+    }
+
+    #[test]
+    fn the_dark_dims_neither_shots_nor_bolts_and_a_bolt_lies_on_top() {
+        let mut app = fight();
+        let spark = cast(&mut app, Spell::Spark, FAR, Vec2::X);
+        let bolt = app.world_mut().spawn(bolt(1.0, FAR, Vec2::ZERO)).id();
+        for entity in [spark, bolt] {
+            assert!(transform(&app, entity).translation.z >= ABOVE_DARKNESS);
+        }
+        assert!(transform(&app, bolt).translation.z > transform(&app, spark).translation.z);
+    }
+
+    #[test]
+    fn a_shot_points_where_it_flies_also_after_it_bounced() {
+        let mut app = fight();
+        let shots = next_cast(&[Some(Spell::Bounce), Some(Spell::Spark)], 0)
+            .unwrap()
+            .shots;
+        release(shots, FAR, Vec2::X, &mut app.world_mut().commands());
+        app.world_mut().flush();
+        let spark = only::<Projectile>(&mut app);
+        assert!(facing(&app, spark).dot(Vec2::X) > 0.99);
+        run_frames(&mut app, 3);
+        assert!(facing(&app, spark).dot(Vec2::NEG_X) > 0.99);
+    }
+
+    #[test]
+    fn a_bolt_looks_at_where_it_was_aimed() {
+        let mut app = fight();
+        let bolt = app.world_mut().spawn(bolt(1.0, FAR, Vec2::ZERO)).id();
+        assert!(facing(&app, bolt).dot(Vec2::NEG_X) > 0.99);
+    }
+
+    #[test]
+    fn an_explosion_burns_down_while_it_lasts() {
+        let mut app = fight();
+        enemy(&mut app, Kind::Brute, 0.0, FAR);
+        cast(&mut app, Spell::Bomb, FAR, Vec2::X);
+        run_frames(&mut app, 1);
+        let explosion = only::<Explosion>(&mut app);
+        assert_eq!(step(&app, explosion), Some(flames(0.0)));
+        run_frames(&mut app, 1);
+        assert_eq!(step(&app, explosion), Some(flames(0.5)));
+    }
+
+    #[test]
+    fn gold_glints_in_the_dark_unless_somebody_stands_on_it() {
+        let mut app = fight();
+        app.world_mut().spawn(gold_piece(FAR));
+        for _ in 0..30 {
+            run_frames(&mut app, 1);
+            assert!(glint(&mut app) >= GLINT_LEAST);
+        }
+        enemy(&mut app, Kind::Brute, 0.0, FAR);
+        run_frames(&mut app, 1);
+        assert_eq!(glint(&mut app), 0.0);
     }
 
     #[test]

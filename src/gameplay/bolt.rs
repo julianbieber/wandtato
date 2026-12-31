@@ -28,7 +28,7 @@ impl Plugin for BoltPlugin {
 
 #[derive(Component)]
 pub struct Bolt {
-    velocity: Vec2,
+    pub velocity: Vec2,
     damage: f32,
 }
 

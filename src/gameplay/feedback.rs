@@ -18,9 +18,27 @@ const PLAYER_FLASH: Color = Color::srgb(1.0, 0.1, 0.1);
 
 const NUMBER_TIME: Duration = Duration::from_millis(500);
 const NUMBER_SPEED: f32 = 60.0;
-const NUMBER_SIZE: f32 = 18.0;
-const NUMBER_OFFSET: f32 = 13.0;
-const ABOVE_BODIES: f32 = 2.0;
+const OFFSET_PER_SIZE: f32 = 0.75;
+const ONE_NUMBER_WITHIN: Duration = Duration::from_millis(200);
+const OUTLINE_WIDTH: f32 = 1.5;
+const BENEATH_NUMBER: f32 = -0.05;
+
+struct NumberStyle {
+    color: Color,
+    size: f32,
+    z: f32,
+}
+
+const ENEMY_NUMBER: NumberStyle = NumberStyle {
+    color: Color::WHITE,
+    size: 18.0,
+    z: 3.0,
+};
+const PLAYER_NUMBER: NumberStyle = NumberStyle {
+    color: Color::srgb(1.0, 0.32, 0.26),
+    size: 22.0,
+    z: 3.1,
+};
 
 pub struct FeedbackPlugin;
 
@@ -46,7 +64,12 @@ struct Flash {
 struct Afterimage(Timer);
 
 #[derive(Component)]
-struct DamageNumber(Timer);
+struct DamageNumber {
+    left: Timer,
+    body: Entity,
+    damage: f32,
+    side: f32,
+}
 
 fn show_hit(
     hit: On<Hit>,
@@ -57,13 +80,18 @@ fn show_hit(
         Option<&mut Flash>,
         Has<Player>,
     )>,
-    mut to_the_right: Local<bool>,
+    mut numbers: Query<(Entity, &mut DamageNumber, &Children)>,
+    mut texts: Query<&mut Text2d>,
     mut commands: Commands,
 ) {
     let Ok((transform, radius, mut sprite, flash, is_player)) = bodies.get_mut(hit.entity) else {
         return;
     };
-    let color = if is_player { PLAYER_FLASH } else { ENEMY_FLASH };
+    let (color, style) = if is_player {
+        (PLAYER_FLASH, PLAYER_NUMBER)
+    } else {
+        (ENEMY_FLASH, ENEMY_NUMBER)
+    };
     if let Some(mut flash) = flash {
         flash.left.reset();
     } else {
@@ -73,10 +101,32 @@ fn show_hit(
         });
         sprite.color = color;
     }
-    let side = if *to_the_right { 1.0 } else { -1.0 };
-    *to_the_right = !*to_the_right;
-    let beside = transform.translation.truncate() + Vec2::new(side * NUMBER_OFFSET, radius.0);
-    commands.spawn(damage_number(hit.damage, color, beside));
+    let latest = numbers
+        .iter_mut()
+        .filter(|(_, number, _)| number.body == hit.entity)
+        .min_by_key(|(_, number, _)| number.left.elapsed());
+    let side = match latest {
+        Some((entity, mut number, outline)) if number.left.elapsed() < ONE_NUMBER_WITHIN => {
+            number.damage += hit.damage;
+            for part in outline.iter().chain([entity]) {
+                if let Ok(mut text) = texts.get_mut(part) {
+                    text.0 = written(number.damage);
+                }
+            }
+            return;
+        }
+        Some((_, number, _)) => -number.side,
+        None => -1.0,
+    };
+    let number = DamageNumber {
+        left: Timer::new(NUMBER_TIME, TimerMode::Once),
+        body: hit.entity,
+        damage: hit.damage,
+        side,
+    };
+    let beside =
+        transform.translation.truncate() + Vec2::new(side * OFFSET_PER_SIZE * style.size, radius.0);
+    commands.spawn(damage_number(number, style, beside));
 }
 
 fn leave_afterimage(
@@ -97,17 +147,38 @@ fn leave_afterimage(
     }
 }
 
-fn damage_number(damage: f32, color: Color, position: Vec2) -> impl Bundle {
+fn written(damage: f32) -> String {
+    format!("{damage:.0}")
+}
+
+fn damage_number(number: DamageNumber, style: NumberStyle, position: Vec2) -> impl Bundle {
+    let text = |color: Color| {
+        (
+            Text2d::new(written(number.damage)),
+            TextFont {
+                font_size: FontSize::Px(style.size),
+                ..default()
+            },
+            TextColor(color),
+        )
+    };
+    let outline = |x: f32, y: f32| {
+        (
+            text(Color::BLACK),
+            Transform::from_xyz(x * OUTLINE_WIDTH, y * OUTLINE_WIDTH, BENEATH_NUMBER),
+        )
+    };
     (
         DespawnOnExit(Phase::Fighting),
-        DamageNumber(Timer::new(NUMBER_TIME, TimerMode::Once)),
-        Text2d::new(format!("{damage:.0}")),
-        TextFont {
-            font_size: FontSize::Px(NUMBER_SIZE),
-            ..default()
-        },
-        TextColor(color),
-        Transform::from_translation(position.extend(ABOVE_BODIES)),
+        text(style.color),
+        Transform::from_translation(position.extend(style.z)),
+        children![
+            outline(-1.0, -1.0),
+            outline(-1.0, 1.0),
+            outline(1.0, -1.0),
+            outline(1.0, 1.0),
+        ],
+        number,
     )
 }
 
@@ -150,7 +221,7 @@ fn raise_numbers(
 ) {
     for (entity, mut transform, mut number) in &mut numbers {
         transform.translation.y += NUMBER_SPEED * time.delta_secs();
-        if number.0.tick(time.delta()).is_finished() {
+        if number.left.tick(time.delta()).is_finished() {
             commands.entity(entity).despawn();
         }
     }
@@ -221,6 +292,10 @@ mod tests {
             .collect()
     }
 
+    fn texts(app: &mut App) -> Vec<String> {
+        numbers(app).into_iter().map(|(text, _)| text).collect()
+    }
+
     fn set_pause(app: &mut App, pause: Pause) {
         app.world_mut()
             .resource_mut::<NextState<Pause>>()
@@ -269,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn two_hits_in_one_frame_show_their_numbers_side_by_side_and_the_own_colour_returns() {
+    fn two_hits_in_one_frame_show_one_number_for_both_and_the_own_colour_returns() {
         let mut app = fight();
         let target = enemy_at(&mut app, AT);
         let own = color(&app, target);
@@ -281,14 +356,42 @@ mod tests {
             });
         }
         app.world_mut().flush();
-        let mut shown: Vec<_> = numbers(&mut app)
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect();
-        shown.sort();
-        assert_eq!(shown, ["10", "25"]);
+        assert_eq!(texts(&mut app), ["35"]);
+        let mut parts = app.world_mut().query::<&Text2d>();
+        assert!(parts.iter(app.world()).all(|text| text.0 == "35"));
         run_frames(&mut app, FRAMES_PER_FLASH);
         assert_eq!(color(&app, target), own);
+    }
+
+    #[test]
+    fn the_numbers_of_a_body_bitten_every_frame_do_not_cover_each_other() {
+        let mut app = fight();
+        let player = player(&mut app);
+        let mut most = 0;
+        for _ in 0..4 * FRAMES_PER_NUMBER {
+            hit(&mut app, player, 7.0);
+            run_frames(&mut app, 1);
+            let shown = numbers(&mut app);
+            most = most.max(shown.len());
+            for (index, (_, a)) in shown.iter().enumerate() {
+                for (_, b) in &shown[..index] {
+                    let apart = (*a - *b).abs();
+                    let beside = apart.x >= 2.0 * OFFSET_PER_SIZE * PLAYER_NUMBER.size - 0.01;
+                    assert!(beside || apart.y >= PLAYER_NUMBER.size, "{a} {b}");
+                }
+            }
+        }
+        assert!((2..=3).contains(&most), "{most}");
+    }
+
+    #[test]
+    fn bodies_hit_at_once_each_show_their_own_number() {
+        let mut app = fight();
+        for (damage, position) in [(3.0, AT), (4.0, -AT)] {
+            let target = enemy_at(&mut app, position);
+            hit(&mut app, target, damage);
+        }
+        assert_eq!(texts(&mut app), ["3", "4"]);
     }
 
     #[test]

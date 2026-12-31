@@ -51,6 +51,11 @@ impl Projectile {
         }
     }
 
+    /// Whether a hit makes it go off instead of hurting only the body it struck.
+    pub fn explodes(&self) -> bool {
+        self.shot.blast > 0.0
+    }
+
     fn bounce(&mut self, normal: Vec2, off: Option<Entity>) -> bool {
         if self.shot.bounces == 0 {
             return false;
@@ -71,6 +76,13 @@ pub struct Explosion {
     /// How far it reaches from its centre.
     pub blast: f32,
     left: Timer,
+}
+
+impl Explosion {
+    /// How much of it is over, from zero when it goes off to one.
+    pub fn burnt(&self) -> f32 {
+        self.left.fraction()
+    }
 }
 
 /// A complete projectile to spawn at `position`, lasting until it is spent, leaves
@@ -176,7 +188,7 @@ fn land(
     commands: &mut Commands,
 ) -> bool {
     let Shot { damage, blast, .. } = projectile.shot;
-    if blast > 0.0 {
+    if projectile.explodes() {
         commands.spawn(explosion(blast, impact.at));
         let centre = Transform::from_translation(impact.at.extend(0.0));
         for (entity, enemy_at, enemy_radius) in enemies {

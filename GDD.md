@@ -50,7 +50,9 @@ menus stay bright.
 
 Creatures are seen from above. Each kind has a silhouette and glowing eyes of its own, so
 it can be told apart in the dark by its eyes alone. The player is a hooded figure with a
-lantern. Projectiles, bolts and gold are plain coloured shapes for now.
+lantern. What the player casts burns: a Spark is a small comet, a Bomb an iron ball with a
+lit fuse. What hurts the player from afar is a green eyeball, and nothing else that flies
+is green. Gold is a coin with a skull that glints in the dark.
 
 ## Audio
 
