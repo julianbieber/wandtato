@@ -7,6 +7,7 @@ use bevy::{
         PointerClick, PointerDrag, PointerDragDrop, PointerDragEnd, PointerDragStart,
     },
     prelude::*,
+    ui::InteractionDisabled,
     ui_widgets::Activate,
 };
 
@@ -44,6 +45,7 @@ fn add_rows(app: &mut App) {
                 (lay_out_wands, fill_slots).chain(),
                 fill_offers,
                 update_stats_readout,
+                update_reroll_button,
             )
                 .run_if(in_state(Phase::Break)),
         );
@@ -77,6 +79,12 @@ enum Offer {
 #[derive(Component, Default, Clone)]
 struct StatsReadout;
 
+#[derive(Component, Default, Clone)]
+struct RerollButton;
+
+#[derive(Component, Default, Clone)]
+struct RerollLabel;
+
 struct Card {
     name: &'static str,
     description: String,
@@ -103,6 +111,11 @@ fn show_workshop(mut commands: Commands) {
             ShopRow
             Node { column_gap: px(8) }
             --
+            @FeathersButton { @caption: bsn! { Text("") RerollLabel ThemedText } }
+            RerollButton
+            Node { align_self: AlignSelf::Start }
+            on(reroll)
+            --
             @caption("Wands, three at most: each casts from left to right, drag spells to move them")
             --
             WandList
@@ -127,6 +140,10 @@ fn show_workshop(mut commands: Commands) {
 
 fn start_next_wave(_: On<Activate>, mut next: ResMut<NextState<Phase>>) {
     next.set(Phase::Fighting);
+}
+
+fn reroll(_: On<Activate>, mut shop: ResMut<Shop>, mut gold: ResMut<Gold>) {
+    shop.reroll(&mut gold);
 }
 
 fn caption(text: &'static str) -> impl Scene {
@@ -345,6 +362,26 @@ fn update_stats_readout(
     )));
 }
 
+fn update_reroll_button(
+    shop: Res<Shop>,
+    gold: Res<Gold>,
+    button: Single<(Entity, Has<InteractionDisabled>), With<RerollButton>>,
+    mut label: Single<&mut Text, With<RerollLabel>>,
+    mut commands: Commands,
+) {
+    label.set_if_neq(Text(format!("Reroll ({} gold)", shop.reroll_price())));
+    let (button, disabled) = *button;
+    match (shop.can_reroll(*gold), disabled) {
+        (true, true) => {
+            commands.entity(button).remove::<InteractionDisabled>();
+        }
+        (false, false) => {
+            commands.entity(button).insert(InteractionDisabled);
+        }
+        _ => {}
+    }
+}
+
 fn card_text(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
         Text::new(text),
@@ -498,6 +535,8 @@ mod tests {
         app.world_mut().spawn(BagRow);
         app.world_mut().spawn(ShopRow);
         app.world_mut().spawn((StatsReadout, Text::default()));
+        app.world_mut().spawn(RerollButton).observe(reroll);
+        app.world_mut().spawn((RerollLabel, Text::default()));
         run_frames(&mut app, 2);
         app
     }
@@ -620,6 +659,32 @@ mod tests {
                 .collect(),
             app.world().get::<BackgroundColor>(card).unwrap().0,
         )
+    }
+
+    fn press_reroll(app: &mut App) {
+        let button = app
+            .world_mut()
+            .query_filtered::<Entity, With<RerollButton>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().trigger(Activate { entity: button });
+        run_frames(app, 1);
+    }
+
+    fn reroll_shown(app: &mut App) -> (String, bool) {
+        let label = app
+            .world_mut()
+            .query_filtered::<&Text, With<RerollLabel>>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone();
+        let disabled = app
+            .world_mut()
+            .query_filtered::<Has<InteractionDisabled>, With<RerollButton>>()
+            .single(app.world())
+            .unwrap();
+        (label, disabled)
     }
 
     fn stats_shown(app: &mut App) -> String {
@@ -821,6 +886,51 @@ mod tests {
         app.insert_resource(Gold(8));
         click(&mut app, Offer::Item);
         assert_eq!(card_shown(&mut app, Offer::Item).0, ["Sold"]);
+    }
+
+    #[test]
+    fn five_gold_pay_for_two_rerolls_and_then_the_button_is_disabled() {
+        let mut app = at_the_workshop();
+        app.insert_resource(Shop::default());
+        app.insert_resource(Gold(5));
+        run_frames(&mut app, 1);
+        let offers = [0, 1, 2]
+            .map(Offer::Spell)
+            .into_iter()
+            .chain([Offer::Item, Offer::Wand]);
+        let shelf = |app: &mut App| -> Vec<_> {
+            offers
+                .clone()
+                .map(|offer| card_shown(app, offer).0)
+                .collect()
+        };
+        let empty = shelf(&mut app);
+        assert_eq!(reroll_shown(&mut app), ("Reroll (2 gold)".into(), false));
+
+        press_reroll(&mut app);
+        let first = shelf(&mut app);
+        assert!(first.iter().zip(&empty).all(|(new, old)| new != old));
+        assert_eq!(*app.world().resource::<Gold>(), Gold(3));
+        assert_eq!(reroll_shown(&mut app), ("Reroll (3 gold)".into(), false));
+
+        press_reroll(&mut app);
+        let second = shelf(&mut app);
+        assert_ne!(second, first);
+        assert_eq!(*app.world().resource::<Gold>(), Gold(0));
+        assert_eq!(reroll_shown(&mut app), ("Reroll (4 gold)".into(), true));
+
+        press_reroll(&mut app);
+        assert_eq!(shelf(&mut app), second);
+        assert_eq!(*app.world().resource::<Gold>(), Gold(0));
+    }
+
+    #[test]
+    fn enough_gold_enables_the_reroll_button_again() {
+        let mut app = at_the_workshop();
+        assert!(reroll_shown(&mut app).1);
+        app.insert_resource(Gold(2));
+        run_frames(&mut app, 1);
+        assert!(!reroll_shown(&mut app).1);
     }
 
     #[test]

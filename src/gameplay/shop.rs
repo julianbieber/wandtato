@@ -14,6 +14,7 @@ use super::{
 };
 
 const SPELLS: usize = 3;
+const FIRST_REROLL: u32 = 2;
 const WANDS: [WandOffer; 2] = [
     WandOffer {
         design: Design::QUICK,
@@ -41,12 +42,14 @@ pub struct WandOffer {
     pub price: u32,
 }
 
-/// The offers on the shelf, all replaced after every wave.
+/// The offers on the shelf, all replaced after every wave and by every reroll.
 #[derive(Resource, Default)]
 pub struct Shop {
     spells: [Option<Spell>; SPELLS],
     item: Option<Item>,
     wand: Option<WandOffer>,
+    seed: u64,
+    rerolls: u32,
 }
 
 impl Shop {
@@ -63,6 +66,16 @@ impl Shop {
     /// The wand, or `None` once it is sold.
     pub fn wand(&self) -> Option<WandOffer> {
         self.wand
+    }
+
+    /// In gold. Rises with every reroll and starts over after the next wave.
+    pub fn reroll_price(&self) -> u32 {
+        FIRST_REROLL + self.rerolls
+    }
+
+    /// Whether [`Self::reroll`] would go through.
+    pub fn can_reroll(&self, gold: Gold) -> bool {
+        gold.0 >= self.reroll_price()
     }
 
     /// Whether [`Self::buy_spell`] would go through.
@@ -117,6 +130,25 @@ impl Shop {
         Some(wand.design)
     }
 
+    /// Pays for a new shelf, never the one it replaces, with every sold offer filled
+    /// again. Changes nothing if the gold is short.
+    pub fn reroll(&mut self, gold: &mut Gold) {
+        if !self.can_reroll(*gold) {
+            return;
+        }
+        gold.0 -= self.reroll_price();
+        let mut next = draw_shelf(split_mix(self.seed));
+        while next.offers() == self.offers() {
+            next = draw_shelf(split_mix(next.seed));
+        }
+        next.rerolls = self.rerolls + 1;
+        *self = next;
+    }
+
+    fn offers(&self) -> ([Option<Spell>; SPELLS], Option<Item>, Option<WandOffer>) {
+        (self.spells, self.item, self.wand)
+    }
+
     #[cfg(test)]
     pub fn selling_wand(design: Design, price: u32) -> Self {
         Self {
@@ -143,6 +175,8 @@ fn draw_shelf(seed: u64) -> Shop {
         spells: std::array::from_fn(|place| Some(draw(&Spell::ALL, seed, place))),
         item: Some(draw(&Item::ALL, seed, SPELLS)),
         wand: Some(draw(&WANDS, seed, SPELLS + 1)),
+        seed,
+        rerolls: 0,
     }
 }
 
@@ -168,6 +202,7 @@ mod tests {
             spells: [Some(Spell::Spark), Some(Spell::DoubleCast), None],
             item: Some(Item::Heart),
             wand: Some(WANDS[0]),
+            ..default()
         }
     }
 
@@ -247,6 +282,69 @@ mod tests {
             assert_eq!(shop.buy_wand(&mut purse, held), None);
             assert_eq!(purse, Gold(gold));
             assert_eq!(shop.wand(), Some(WANDS[0]));
+        }
+    }
+
+    #[test]
+    fn each_reroll_fills_a_new_shelf_and_costs_one_more_than_the_last() {
+        for seed in 0..5000 {
+            let mut shop = draw_shelf(seed);
+            let mut gold = Gold(5);
+            for left in [3, 0] {
+                let before = shop.offers();
+                shop.reroll(&mut gold);
+                assert_eq!(gold, Gold(left));
+                assert_ne!(shop.offers(), before);
+            }
+            assert!(!shop.can_reroll(gold));
+        }
+    }
+
+    #[test]
+    fn a_reroll_replaces_sold_offers() {
+        let mut shop = Shop::default();
+        shop.reroll(&mut Gold(2));
+        assert!(shop.spells().iter().all(Option::is_some));
+        assert!(shop.item().is_some());
+        assert!(shop.wand().is_some());
+    }
+
+    #[test]
+    fn too_little_gold_rerolls_nothing() {
+        let mut shop = shelf();
+        let mut gold = Gold(1);
+        shop.reroll(&mut gold);
+        assert_eq!(gold, Gold(1));
+        assert_eq!(shop.offers(), shelf().offers());
+        assert_eq!(shop.reroll_price(), 2);
+    }
+
+    #[test]
+    fn the_same_seed_rerolls_to_the_same_shelves() {
+        let [mut one, mut other] = [draw_shelf(7), draw_shelf(7)];
+        for _ in 0..5 {
+            one.reroll(&mut Gold(100));
+            other.reroll(&mut Gold(100));
+            assert_eq!(one.offers(), other.offers());
+        }
+    }
+
+    #[test]
+    fn rerolls_start_cheap_again_in_the_next_break() {
+        let mut app = playing(ShopPlugin);
+        for _ in 0..2 {
+            app.world_mut()
+                .resource_mut::<NextState<Phase>>()
+                .set(Phase::Break);
+            run_frames(&mut app, 1);
+            let mut shop = app.world_mut().resource_mut::<Shop>();
+            assert_eq!(shop.reroll_price(), 2);
+            shop.reroll(&mut Gold(2));
+            assert_eq!(shop.reroll_price(), 3);
+            app.world_mut()
+                .resource_mut::<NextState<Phase>>()
+                .set(Phase::Fighting);
+            run_frames(&mut app, 1);
         }
     }
 
