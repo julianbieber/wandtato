@@ -10,7 +10,7 @@ use bevy::{
 
 use super::{
     Phase, add_rules,
-    arena::{ARENA_SIZE, clamp_to_arena},
+    arena::clamp_to_arena,
     bag::Bag,
     bolt::Bolt,
     combat::{Health, Killed, Radius},
@@ -196,8 +196,8 @@ impl View {
                 (WARY_DISTANCE / gap).powi(2)
             })
             .sum();
-        let to_wall = (ARENA_SIZE / 2.0 - there.abs()).min(Vec2::splat(WALL_MARGIN));
-        threats + (Vec2::ONE - to_wall / WALL_MARGIN).element_sum() * WALL_DREAD
+        let into_margin = (there - clamp_to_arena(there, WALL_MARGIN)).abs();
+        threats + into_margin.element_sum() / WALL_MARGIN * WALL_DREAD
     }
 
     fn towards_gold(&self) -> Vec2 {

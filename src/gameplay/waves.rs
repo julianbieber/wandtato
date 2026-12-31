@@ -1,5 +1,6 @@
 //! The waves of a run: how long they last, how hard they are, and when, where and as
-//! which kind their enemies arrive.
+//! which kind their enemies arrive. Enemies the player has left far behind arrive again
+//! nearby.
 
 use std::time::Duration;
 
@@ -7,7 +8,8 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
-    arena::ARENA_SIZE,
+    arena::{clamp_to_arena, is_inside},
+    camera::battlefield,
     combat::Health,
     debug_start::DebugStart,
     enemy::{Enemy, Kind, enemy_of_kind},
@@ -18,7 +20,8 @@ use crate::screens::Screen;
 
 pub const WAVES: u32 = 10;
 const WAVE_LENGTH: Duration = Duration::from_secs(30);
-const SAFE_DISTANCE: f32 = 200.0;
+const MOST_ATTEMPTS: u32 = 64;
+const LEFT_BEHIND: f32 = 120.0;
 const FIRST_WAVE_WITH_RUNNERS: u32 = 3;
 const FIRST_WAVE_WITH_SPITTERS: u32 = 4;
 const FIRST_WAVE_WITH_BRUTES: u32 = 5;
@@ -34,7 +37,9 @@ impl Plugin for WavesPlugin {
             .add_systems(
                 Update,
                 (
-                    (send_enemies, count_down).chain().in_set(Step::Move),
+                    (return_stragglers, send_enemies, count_down)
+                        .chain()
+                        .in_set(Step::Move),
                     update_wave_readout.run_if(in_state(Screen::Gameplay)),
                 ),
             );
@@ -47,6 +52,7 @@ struct Wave {
     countdown: Timer,
     arrivals: Timer,
     sent: u32,
+    returned: u32,
 }
 
 impl Wave {
@@ -57,6 +63,7 @@ impl Wave {
             countdown: Timer::new(WAVE_LENGTH, TimerMode::Once),
             arrivals: Timer::new(interval, TimerMode::Repeating),
             sent: 0,
+            returned: 0,
         }
     }
 }
@@ -112,6 +119,22 @@ fn send_enemies(
     }
 }
 
+fn return_stragglers(
+    player: Single<&Transform, (With<Player>, Without<Enemy>)>,
+    mut enemies: Query<&mut Transform, With<Enemy>>,
+    mut wave: ResMut<Wave>,
+) {
+    let player = player.translation.truncate();
+    let near = battlefield(player).inflate(LEFT_BEHIND);
+    for mut enemy in &mut enemies {
+        if !near.contains(enemy.translation.truncate()) {
+            let position = arrival_point(wave.returned, player);
+            wave.returned += 1;
+            enemy.translation = position.extend(enemy.translation.z);
+        }
+    }
+}
+
 fn count_down(time: Res<Time>, mut wave: ResMut<Wave>, mut next: ResMut<NextState<Phase>>) {
     if wave.countdown.tick(time.delta()).just_finished() {
         next.set(if wave.number < WAVES {
@@ -144,26 +167,29 @@ fn arrival_kind(wave: u32, index: u32) -> Kind {
 
 fn arrival_point(index: u32, player: Vec2) -> Vec2 {
     const GOLDEN: f32 = 0.618_034;
-    let point = edge_point((index as f32 * GOLDEN).fract());
-    if point.distance(player) < SAFE_DISTANCE {
-        -point
-    } else {
-        point
-    }
+    const ANOTHER: f32 = 0.414_214;
+    let battlefield = battlefield(player);
+    let place = |attempt: u32| {
+        let along = index as f32 * GOLDEN + attempt as f32 * ANOTHER;
+        edge_point(battlefield, along.fract())
+    };
+    (0..MOST_ATTEMPTS)
+        .map(place)
+        .find(|point| is_inside(*point, 0.0))
+        .unwrap_or_else(|| clamp_to_arena(place(0), 0.0))
 }
 
-fn edge_point(fraction: f32) -> Vec2 {
-    let Vec2 { x: w, y: h } = ARENA_SIZE;
+fn edge_point(area: Rect, fraction: f32) -> Vec2 {
+    let Vec2 { x: w, y: h } = area.size();
     let along = fraction * 2.0 * (w + h);
-    let corner = ARENA_SIZE / 2.0;
     if along < w {
-        Vec2::new(along - corner.x, corner.y)
+        Vec2::new(area.min.x + along, area.max.y)
     } else if along < w + h {
-        Vec2::new(corner.x, corner.y - (along - w))
+        Vec2::new(area.max.x, area.max.y - (along - w))
     } else if along < 2.0 * w + h {
-        Vec2::new(corner.x - (along - w - h), -corner.y)
+        Vec2::new(area.max.x - (along - w - h), area.min.y)
     } else {
-        Vec2::new(-corner.x, (along - 2.0 * w - h) - corner.y)
+        Vec2::new(area.min.x, area.min.y + (along - 2.0 * w - h))
     }
 }
 
@@ -172,6 +198,8 @@ mod tests {
     use super::*;
     use crate::gameplay::{
         Pause,
+        arena::frame,
+        camera::PICTURE,
         combat::{CombatPlugin, Hit},
         hud::HudPlugin,
         player::PlayerPlugin,
@@ -319,6 +347,25 @@ mod tests {
     }
 
     #[test]
+    fn an_enemy_left_far_behind_arrives_again_near_the_player_with_the_health_it_had() {
+        let mut app = run();
+        let grunt = difficulty(1).grunt;
+        let [near, far] = [600.0, 1500.0].map(|x| {
+            let enemy = enemy_of_kind(Kind::Grunt, grunt, 7.0, Vec2::new(x, 0.0));
+            app.world_mut().spawn(enemy).id()
+        });
+        run_frames(&mut app, 1);
+        let at = |entity| {
+            let transform = app.world().get::<Transform>(entity).unwrap();
+            transform.translation.truncate()
+        };
+        assert_eq!(at(near), Vec2::new(600.0, 0.0));
+        assert_eq!(at(far), arrival_point(0, Vec2::ZERO));
+        let health = app.world().get::<Health>(far).unwrap();
+        assert_eq!(*health, Health::full(7.0));
+    }
+
+    #[test]
     fn a_wave_lasts_its_full_length() {
         let mut app = run();
         let frames = (WAVE_LENGTH.as_secs_f32() / FRAME) as usize;
@@ -426,17 +473,40 @@ mod tests {
         }
     }
 
+    fn places_to_stand() -> impl Iterator<Item = Vec2> {
+        let corner = clamp_to_arena(Vec2::splat(1e6), 16.0);
+        let shares = [-1.0, -0.6, 0.0, 0.3, 1.0];
+        shares
+            .into_iter()
+            .flat_map(move |x| shares.map(|y| corner * Vec2::new(x, y)))
+    }
+
     #[test]
-    fn arrivals_are_on_the_edge_and_away_from_the_player() {
-        let half = ARENA_SIZE / 2.0;
-        for player in [Vec2::ZERO, half, -half, Vec2::new(half.x, 0.0)] {
+    fn enemies_arrive_inside_the_level_and_out_of_sight_but_near() {
+        for player in places_to_stand() {
+            let seen = frame(player, PICTURE);
             for index in 0..200 {
                 let point = arrival_point(index, player);
-                let on_edge =
-                    (point.x.abs() - half.x).abs() < 0.01 || (point.y.abs() - half.y).abs() < 0.01;
-                assert!(on_edge, "{point} is not on the edge");
-                assert!(point.distance(player) >= SAFE_DISTANCE);
+                assert!(is_inside(point, 0.0), "{point} is outside the level");
+                let to_picture = point.distance(point.clamp(seen.min, seen.max));
+                assert!((50.0..200.0).contains(&to_picture), "{point} for {player}");
             }
+        }
+    }
+
+    #[test]
+    fn enemies_arrive_from_every_side_the_level_goes_on_at() {
+        let from = |player: Vec2, side: Vec2| {
+            let seen = frame(player, PICTURE);
+            (0..30).any(|index| {
+                let beyond = (arrival_point(index, player) - seen.center()) * side;
+                beyond.element_sum() > (seen.half_size() * side.abs()).element_sum()
+            })
+        };
+        let corner = clamp_to_arena(Vec2::splat(1e6), 16.0);
+        for side in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+            assert!(from(Vec2::ZERO, side), "{side}");
+            assert_eq!(from(corner, side), side.element_sum() < 0.0, "{side}");
         }
     }
 }

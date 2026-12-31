@@ -81,7 +81,7 @@ fn update_gold_readout(gold: Res<Gold>, mut readout: Single<&mut Text, With<Gold
 mod tests {
     use super::*;
     use crate::gameplay::{
-        arena::{ARENA_SIZE, clamp_to_arena},
+        arena::clamp_to_arena,
         combat::{CombatPlugin, Health, Hit},
         enemy::{EnemyPlugin, enemy},
         hud::HudPlugin,
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn gold_dropped_in_a_corner_is_within_reach() {
         let mut app = fight();
-        let corner = ARENA_SIZE / 2.0;
+        let corner = clamp_to_arena(Vec2::splat(1e6), 0.0);
         kill_enemy_at(&mut app, corner);
         let player = player(&mut app);
         let radius = app.world().get::<Radius>(player).unwrap().0;

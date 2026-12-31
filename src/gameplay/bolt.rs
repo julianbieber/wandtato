@@ -4,7 +4,8 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
-    arena::ARENA_SIZE,
+    arena::is_inside,
+    camera::battlefield,
     combat::{Hit, Radius, touching},
     player::Player,
 };
@@ -20,7 +21,7 @@ impl Plugin for BoltPlugin {
             Update,
             (
                 fly.in_set(Step::Move),
-                (strike, leave_arena).chain().in_set(Step::Collide),
+                (strike, leave_battlefield).chain().in_set(Step::Collide),
             ),
         );
     }
@@ -33,7 +34,8 @@ pub struct Bolt {
 }
 
 /// A complete bolt to spawn at `from`, flying straight through where `target` is now.
-/// It lasts until it hits the player, leaves the arena or the fight ends.
+/// It lasts until it hits the player, leaves the arena or the [`battlefield`], or the
+/// fight ends.
 pub fn bolt(damage: f32, from: Vec2, target: Vec2) -> impl Bundle {
     (
         DespawnOnExit(Phase::Fighting),
@@ -70,10 +72,15 @@ fn strike(
     }
 }
 
-fn leave_arena(bolts: Query<(Entity, &Transform), With<Bolt>>, mut commands: Commands) {
-    let limit = ARENA_SIZE / 2.0;
+fn leave_battlefield(
+    player: Single<&Transform, With<Player>>,
+    bolts: Query<(Entity, &Transform), With<Bolt>>,
+    mut commands: Commands,
+) {
+    let battlefield = battlefield(player.translation.truncate());
     for (entity, transform) in &bolts {
-        if transform.translation.truncate().abs().cmpgt(limit).any() {
+        let at = transform.translation.truncate();
+        if !is_inside(at, 0.0) || !battlefield.contains(at) {
             commands.entity(entity).despawn();
         }
     }
@@ -84,6 +91,8 @@ mod tests {
     use super::*;
     use crate::gameplay::{
         Pause,
+        arena::clamp_to_arena,
+        camera::PICTURE,
         combat::{CombatPlugin, Health},
         enemy::{Enemy, EnemyPlugin, enemy},
         player::PlayerPlugin,
@@ -107,6 +116,14 @@ mod tests {
             .single(app.world())
             .unwrap();
         health.max - health.current
+    }
+
+    fn put_player_at(app: &mut App, position: Vec2) {
+        app.world_mut()
+            .query_filtered::<&mut Transform, With<Player>>()
+            .single_mut(app.world_mut())
+            .unwrap()
+            .translation = position.extend(0.0);
     }
 
     fn bolt_at(app: &mut App) -> Vec2 {
@@ -166,13 +183,25 @@ mod tests {
     fn a_bolt_is_gone_at_the_arena_edge() {
         for direction in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
             let mut app = playing((CombatPlugin, PlayerPlugin, BoltPlugin));
-            let from = direction * (ARENA_SIZE / 2.0 - 30.0);
+            let from = clamp_to_arena(direction * 1e6, 30.0);
+            put_player_at(&mut app, from - 200.0 * direction);
             app.world_mut().spawn(bolt(DAMAGE, from, 2.0 * from));
             run_frames(&mut app, 1);
             assert_eq!(count::<Bolt>(&mut app), 1, "{direction}");
             run_frames(&mut app, 1);
             assert_eq!(count::<Bolt>(&mut app), 0, "{direction}");
         }
+    }
+
+    #[test]
+    fn a_bolt_that_missed_is_gone_soon_after_it_left_the_picture() {
+        let mut app = playing((CombatPlugin, PlayerPlugin, BoltPlugin));
+        let from = Vec2::new(PICTURE.x / 2.0, 0.0);
+        app.world_mut().spawn(bolt(DAMAGE, from, 2.0 * from));
+        run_frames(&mut app, 2);
+        assert_eq!(count::<Bolt>(&mut app), 1);
+        run_frames(&mut app, 8);
+        assert_eq!(count::<Bolt>(&mut app), 0);
     }
 
     #[test]

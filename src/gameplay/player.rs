@@ -112,7 +112,6 @@ fn update_health_readout(
 mod tests {
     use super::*;
     use crate::gameplay::{
-        arena::ARENA_SIZE,
         combat::{CombatPlugin, Hit},
         hud::HudPlugin,
         testing::{FRAME, count, playing, run_frames},
@@ -175,7 +174,8 @@ mod tests {
     fn the_arena_edge_stops_the_player() {
         let mut app = playing(PlayerPlugin);
         hold(&mut app, &[KeyCode::KeyD], 100);
-        assert_eq!(position(&mut app).x, ARENA_SIZE.x / 2.0 - RADIUS);
+        let furthest = clamp_to_arena(Vec2::new(1e6, 0.0), RADIUS);
+        assert_eq!(position(&mut app), furthest);
     }
 
     #[test]

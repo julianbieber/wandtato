@@ -263,7 +263,7 @@ fn remove_killed(killed: On<Killed>, enemies: Query<(), With<Enemy>>, mut comman
 mod tests {
     use super::*;
     use crate::gameplay::{
-        arena::ARENA_SIZE,
+        arena::is_inside,
         bolt::{Bolt, BoltPlugin},
         combat::CombatPlugin,
         player::PlayerPlugin,
@@ -454,13 +454,16 @@ mod tests {
 
     #[test]
     fn a_crowd_at_the_edge_stays_inside_the_arena() {
-        let corner = ARENA_SIZE / 2.0;
+        let corner = clamp_to_arena(Vec2::splat(1e6), 0.0);
         let (mut app, entities) = arena_with_crowd(&[(Kind::Grunt, corner); 20]);
         for _ in 0..10 {
             run_frames(&mut app, 1);
             for &entity in &entities {
-                let reach = position(&app, entity).abs() + Kind::Grunt.traits().radius;
-                assert!(reach.cmple(corner + 0.01).all(), "{reach} is outside");
+                let at = position(&app, entity);
+                assert!(
+                    is_inside(at, Kind::Grunt.traits().radius),
+                    "{at} is outside"
+                );
             }
         }
     }
