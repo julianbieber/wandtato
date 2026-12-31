@@ -1,10 +1,11 @@
-//! The bounded field a run is played on, and the land it is made of.
+//! The level a run is played in: which places are inside it, and the land it is made
+//! of. The only module that knows the level's shape.
 
 use std::f32::consts::{SQRT_2, TAU};
 
 use bevy::{
     asset::{AssetPath, RenderAssetUsages, embedded_asset, embedded_path},
-    image::ImageSampler,
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
     render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat},
     shader::ShaderRef,
@@ -15,15 +16,19 @@ use bevy::{
 use super::light::{Lights, LitMaterial, lit_material};
 use crate::screens::Screen;
 
-/// Width and height of the arena, which is centred on the world origin.
-pub const ARENA_SIZE: Vec2 = Vec2::new(1200.0, 640.0);
+const ARENA_SIZE: Vec2 = Vec2::new(3600.0, 1920.0);
+const VISIBLE_BANK: f32 = 40.0;
 
 const GROUND_Z: f32 = -10.0;
-const TEXEL: f32 = 2.0;
+const TILE: f32 = 896.0;
+const TILE_TEXEL: f32 = 2.0;
+const RIM_TEXEL: f32 = 4.0;
 const STEEPEST: f32 = 2.0;
 
 const BANK_WIDTH: f32 = 22.0;
 const BANK_HEIGHT: f32 = 26.0;
+const FOOT: f32 = 7.0;
+const SLABS: f32 = 20.0;
 const CREST: f32 = 34.0;
 const ABYSS: f32 = 72.0;
 
@@ -52,6 +57,19 @@ pub fn clamp_to_arena(position: Vec2, radius: f32) -> Vec2 {
     position.clamp(-limit, limit)
 }
 
+/// Whether a body of `radius` at `position` is wholly inside the arena.
+pub fn is_inside(position: Vec2, radius: f32) -> bool {
+    clamp_to_arena(position, radius) == position
+}
+
+/// What a picture of `size` shows of the level when it is centred as near to `around`
+/// as it can be without showing what lies beyond the bank. A picture too large for the
+/// level is centred on it.
+pub fn frame(around: Vec2, size: Vec2) -> Rect {
+    let limit = (ARENA_SIZE / 2.0 + VISIBLE_BANK - size / 2.0).max(Vec2::ZERO);
+    Rect::from_center_size(around.clamp(-limit, limit), size)
+}
+
 fn lay_ground(app: &mut App) {
     app.add_systems(OnEnter(Screen::Gameplay), spawn_ground);
 }
@@ -66,6 +84,14 @@ struct Ground {
     #[texture(3)]
     #[sampler(4)]
     colors: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    rim_slopes: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    rim_colors: Handle<Image>,
+    #[uniform(9)]
+    patches_from: Vec4,
 }
 
 impl LitMaterial for Ground {
@@ -89,7 +115,9 @@ fn spawn_ground(
     mut materials: ResMut<Assets<Ground>>,
     mut commands: Commands,
 ) {
-    let (slopes, colors) = Land::new(time.elapsed().as_nanos() as u32).draw();
+    let land = Land::new(time.elapsed().as_nanos() as u32);
+    let (slopes, colors) = land.draw_tile();
+    let (rim_slopes, rim_colors) = land.draw_rim();
     commands.spawn((
         DespawnOnExit(Screen::Gameplay),
         Mesh2d(meshes.add(Rectangle::from_size(ARENA_SIZE + 2.0 * ABYSS))),
@@ -97,9 +125,48 @@ fn spawn_ground(
             lights: Lights::default(),
             slopes: images.add(slopes),
             colors: images.add(colors),
+            rim_slopes: images.add(rim_slopes),
+            rim_colors: images.add(rim_colors),
+            patches_from: land.patches_from().extend(0.0).extend(0.0),
         })),
         Transform::from_xyz(0.0, 0.0, GROUND_Z),
     ));
+}
+
+struct Canvas {
+    size: Vec2,
+    corner: Vec2,
+    texel: f32,
+}
+
+impl Canvas {
+    fn draw(&self, height: impl Fn(Vec2) -> f32, color: impl Fn(Vec2) -> Srgba) -> (Image, Image) {
+        let size = (self.size / self.texel).as_uvec2();
+        let at = |x: u32, y: u32| {
+            self.corner + Vec2::new(x as f32 + 0.5, -(y as f32 + 0.5)) * self.texel
+        };
+        let stride = size.x as usize + 1;
+        let heights: Vec<f32> = (0..=size.y)
+            .flat_map(|y| (0..=size.x).map(move |x| (x, y)))
+            .map(|(x, y)| height(at(x, y)))
+            .collect();
+
+        let mut slopes = Vec::new();
+        let mut colors = Vec::new();
+        for y in 0..size.y {
+            for x in 0..size.x {
+                let here = y as usize * stride + x as usize;
+                let east = (heights[here + 1] - heights[here]) / self.texel;
+                let north = (heights[here] - heights[here + stride]) / self.texel;
+                slopes.extend([slope_to_byte(east), slope_to_byte(north), 0, u8::MAX]);
+                colors.extend(color(at(x, y)).to_u8_array());
+            }
+        }
+        (
+            picture(size, slopes, TextureFormat::Rgba8Unorm),
+            picture(size, colors, TextureFormat::Rgba8UnormSrgb),
+        )
+    }
 }
 
 struct Land {
@@ -111,53 +178,56 @@ impl Land {
         Self { seed }
     }
 
-    fn draw(&self) -> (Image, Image) {
-        let size = ((ARENA_SIZE + 2.0 * ABYSS) / TEXEL).as_uvec2();
-        let corner = Vec2::new(-1.0, 1.0) * (ARENA_SIZE / 2.0 + ABYSS);
-        let at = |x: u32, y: u32| corner + Vec2::new(x as f32 + 0.5, -(y as f32 + 0.5)) * TEXEL;
-
-        let stride = size.x as usize + 1;
-        let heights: Vec<f32> = (0..=size.y)
-            .flat_map(|y| (0..=size.x).map(move |x| (x, y)))
-            .map(|(x, y)| self.height(at(x, y)))
-            .collect();
-
-        let mut slopes = Vec::new();
-        let mut colors = Vec::new();
-        for y in 0..size.y {
-            for x in 0..size.x {
-                let here = y as usize * stride + x as usize;
-                let east = (heights[here + 1] - heights[here]) / TEXEL;
-                let north = (heights[here] - heights[here + stride]) / TEXEL;
-                slopes.extend([slope_to_byte(east), slope_to_byte(north), 0, u8::MAX]);
-                colors.extend(self.color(at(x, y)).to_u8_array());
-            }
+    fn draw_tile(&self) -> (Image, Image) {
+        let canvas = Canvas {
+            size: Vec2::splat(TILE),
+            corner: Vec2::ZERO,
+            texel: TILE_TEXEL,
+        };
+        let (mut slopes, mut colors) = canvas.draw(|at| self.height(at), |at| self.color(at));
+        for image in [&mut slopes, &mut colors] {
+            image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                address_mode_u: ImageAddressMode::Repeat,
+                address_mode_v: ImageAddressMode::Repeat,
+                ..ImageSamplerDescriptor::linear()
+            });
         }
-        (
-            picture(size, slopes, TextureFormat::Rgba8Unorm),
-            picture(size, colors, TextureFormat::Rgba8UnormSrgb),
-        )
+        (slopes, colors)
+    }
+
+    fn patches_from(&self) -> Vec2 {
+        let bits = self.hash(21, IVec2::ZERO);
+        Vec2::new((bits & 0xff) as f32, (bits >> 8 & 0xff) as f32) + 0.5
+    }
+
+    fn draw_rim(&self) -> (Image, Image) {
+        let size = ARENA_SIZE + 2.0 * ABYSS;
+        let canvas = Canvas {
+            size,
+            corner: Vec2::new(-1.0, 1.0) * size / 2.0,
+            texel: RIM_TEXEL,
+        };
+        canvas.draw(|at| self.bank(at), |at| self.rim_color(at))
     }
 
     fn height(&self, at: Vec2) -> f32 {
-        let swells = 15.0 * self.noise(0, at / 230.0) + 15.0 * self.noise(1, at / 88.0);
-        let bumps = 5.5 * self.noise(2, at / 37.0) + 1.3 * self.noise(3, at / 14.0);
+        let swells = 15.0 * self.noise(0, at, 4.0) + 15.0 * self.noise(1, at, 10.0);
+        let bumps = 5.5 * self.noise(2, at, 24.0) + 1.3 * self.noise(3, at, 64.0);
         let stone = self.stone(at);
         let slabs = if stone > 0.0 {
             3.5 * smoothstep(0.0, 0.16, self.cracks(at)) + 1.5
         } else {
             0.0
         };
-        let bank = self.bank(at);
-        swells + bumps * (1.0 - 0.6 * stone) + stone * slabs + bank
+        swells + bumps * (1.0 - 0.6 * stone) + stone * slabs
     }
 
     fn color(&self, at: Vec2) -> Srgba {
-        let patches = self.noise(10, at / 120.0) + 0.5 * self.noise(11, at / 35.0);
+        let patches = self.noise(10, at, 7.0) + 0.5 * self.noise(11, at, 26.0);
         let mut color = EARTH.mix(&LOAM, smoothstep(-0.5, 0.5, patches));
 
-        let tufts = self.noise(12, at * Vec2::new(0.22, 0.07));
-        let meadow = self.noise(13, at / 140.0) + 0.4 * self.noise(14, at / 28.0);
+        let tufts = self.stretched_noise(12, at, Vec2::new(199.0, 64.0));
+        let meadow = self.noise(13, at, 6.0) + 0.4 * self.noise(14, at, 32.0);
         let grass = smoothstep(0.1, 0.4, meadow) * (0.55 + 0.45 * tufts);
         color = color.mix(&DEAD_GRASS, grass.clamp(0.0, 1.0));
 
@@ -166,45 +236,54 @@ impl Land {
             let crack = smoothstep(0.0, 0.12, self.cracks(at));
             color = color.mix(&(STONE * (0.45 + 0.55 * crack)), stone);
         }
+        (color * self.speckle(at)).with_alpha(1.0)
+    }
 
+    fn rim_color(&self, at: Vec2) -> Srgba {
         let outside = outside_arena(at);
+        if outside <= -FOOT {
+            return Srgba::NONE;
+        }
         let bank = smoothstep(0.0, 8.0, outside);
-        color = color.mix(&BANK, bank);
-        let foot = 1.0 - 0.6 * smoothstep(7.0, 0.0, outside.abs());
-        let fall = smoothstep(
-            ABYSS - 4.0,
-            CREST,
-            outside + 9.0 * self.noise(15, at / 22.0),
-        );
-        let speckle = 1.0 + 0.12 * self.noise(16, at / 5.0);
-        (color * (foot * fall * speckle)).with_alpha(1.0)
+        let foot = 1.0 - 0.6 * smoothstep(FOOT, 0.0, outside.abs());
+        let fall = smoothstep(ABYSS - 4.0, CREST, outside + 9.0 * self.noise(15, at, 41.0));
+        let color = LinearRgba::from(BANK * (foot * fall * self.speckle(at))) * bank;
+        let ground_left = (1.0 - bank) * foot.powf(2.2);
+        color.with_alpha(1.0 - ground_left).into()
+    }
+
+    fn speckle(&self, at: Vec2) -> f32 {
+        1.0 + 0.12 * self.noise(16, at, 179.0)
     }
 
     fn stone(&self, at: Vec2) -> f32 {
-        let outcrop = self.noise(4, at / 170.0) + 0.35 * self.noise(5, at / 45.0);
+        let outcrop = self.noise(4, at, 5.0) + 0.35 * self.noise(5, at, 20.0);
         smoothstep(0.3, 0.42, outcrop)
     }
 
     fn bank(&self, at: Vec2) -> f32 {
         let outside = outside_arena(at);
-        let ragged = 1.0 + 0.5 * self.noise(6, at / 45.0) + 0.2 * self.noise(7, at / 17.0);
+        if outside <= 0.0 {
+            return 0.0;
+        }
+        let ragged = 1.0 + 0.5 * self.noise(6, at, 20.0) + 0.2 * self.noise(7, at, 53.0);
         BANK_HEIGHT * ragged * smoothstep(0.0, BANK_WIDTH, outside)
             - 60.0 * smoothstep(CREST, ABYSS, outside)
     }
 
     fn cracks(&self, at: Vec2) -> f32 {
-        let healed = 0.7 * self.noise(17, at / 60.0).max(0.0);
-        let bend = Vec2::new(self.noise(8, at / 50.0), self.noise(9, at / 50.0));
-        let at = at / 44.0 + 0.7 * bend;
-        let cell = at.floor().as_ivec2();
+        let healed = 0.7 * self.noise(17, at, 15.0).max(0.0);
+        let bend = Vec2::new(self.noise(8, at, 18.0), self.noise(9, at, 18.0));
+        let at = at / TILE * SLABS + 0.7 * bend;
+        let cell = at.floor();
         let (mut nearest, mut second) = (f32::MAX, f32::MAX);
         for y in -1..=1 {
             for x in -1..=1 {
-                let neighbour = cell + IVec2::new(x, y);
-                let bits = self.hash(20, neighbour);
+                let neighbour = cell + Vec2::new(x as f32, y as f32);
+                let bits = self.hash(20, wrapped(neighbour, Vec2::splat(SLABS)));
                 let jitter =
                     Vec2::new((bits & 0xffff) as f32, (bits >> 16) as f32) / u16::MAX as f32;
-                let distance = at.distance(neighbour.as_vec2() + jitter);
+                let distance = at.distance(neighbour + jitter);
                 second = second.min(distance.max(nearest));
                 nearest = nearest.min(distance);
             }
@@ -212,17 +291,23 @@ impl Land {
         second - nearest + healed
     }
 
-    fn noise(&self, layer: u32, at: Vec2) -> f32 {
+    fn noise(&self, layer: u32, at: Vec2, cells: f32) -> f32 {
+        self.stretched_noise(layer, at, Vec2::splat(cells))
+    }
+
+    fn stretched_noise(&self, layer: u32, at: Vec2, cells: Vec2) -> f32 {
+        let at = at / TILE * cells;
         let cell = at.floor();
         let inside = at - cell;
-        let pull = |x, y| {
-            let corner = IVec2::new(x, y);
-            let angle = self.hash(layer, cell.as_ivec2() + corner) as f32 / u32::MAX as f32 * TAU;
-            Vec2::from_angle(angle).dot(inside - corner.as_vec2())
+        let near = wrapped(cell, cells);
+        let far = wrapped(cell + 1.0, cells);
+        let pull = |x, y, corner| {
+            let bits = self.hash(layer, IVec2::new(x, y));
+            Vec2::from_angle(bits as f32 / u32::MAX as f32 * TAU).dot(inside - corner)
         };
         let ease = inside * inside * inside * (inside * (inside * 6.0 - 15.0) + 10.0);
-        let low = pull(0, 0).lerp(pull(1, 0), ease.x);
-        let high = pull(0, 1).lerp(pull(1, 1), ease.x);
+        let low = pull(near.x, near.y, Vec2::ZERO).lerp(pull(far.x, near.y, Vec2::X), ease.x);
+        let high = pull(near.x, far.y, Vec2::Y).lerp(pull(far.x, far.y, Vec2::ONE), ease.x);
         low.lerp(high, ease.y) * SQRT_2
     }
 
@@ -238,6 +323,10 @@ impl Land {
 fn outside_arena(at: Vec2) -> f32 {
     let beyond = at.abs() - ARENA_SIZE / 2.0;
     beyond.max(Vec2::ZERO).length() + beyond.max_element().min(0.0)
+}
+
+fn wrapped(cell: Vec2, cells: Vec2) -> IVec2 {
+    cell.as_ivec2().rem_euclid(cells.as_ivec2())
 }
 
 fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
@@ -306,18 +395,17 @@ mod tests {
         ))
     }
 
-    fn all_over_the_arena() -> impl Iterator<Item = Vec2> {
-        let steps = (ARENA_SIZE / 10.0).as_ivec2() / 2;
-        (-steps.y..=steps.y).flat_map(move |y| {
-            (-steps.x..=steps.x).map(move |x| Vec2::new(x as f32, y as f32) * 10.0)
-        })
+    fn all_over_a_tile() -> impl Iterator<Item = Vec2> {
+        let steps = (TILE / 10.0) as i32;
+        (0..=steps)
+            .flat_map(move |y| (0..=steps).map(move |x| Vec2::new(x as f32, y as f32) * 10.0))
     }
 
     #[test]
     fn a_body_stops_with_its_edge_on_the_wall() {
         assert_eq!(
             clamp_to_arena(Vec2::new(10_000.0, -10_000.0), 10.0),
-            Vec2::new(590.0, -310.0)
+            Vec2::new(1790.0, -950.0)
         );
     }
 
@@ -325,6 +413,55 @@ mod tests {
     fn a_position_inside_is_unchanged() {
         let inside = Vec2::new(12.0, -34.0);
         assert_eq!(clamp_to_arena(inside, 10.0), inside);
+    }
+
+    #[test]
+    fn a_body_that_touches_the_wall_is_inside_and_one_that_reaches_into_it_is_not() {
+        let wall = ARENA_SIZE.x / 2.0;
+        for side in [-1.0, 1.0] {
+            assert!(is_inside(Vec2::new(side * (wall - 10.0), 0.0), 10.0));
+            assert!(!is_inside(Vec2::new(side * (wall - 9.0), 0.0), 10.0));
+        }
+    }
+
+    #[test]
+    fn a_picture_never_shows_what_lies_beyond_the_bank() {
+        let size = Vec2::new(1280.0, 720.0);
+        let shown = Rect::from_center_size(Vec2::ZERO, ARENA_SIZE).inflate(ABYSS);
+        for around in [Vec2::ZERO, ARENA_SIZE, -ARENA_SIZE, Vec2::new(900.0, 1e6)] {
+            let frame = frame(around, size);
+            assert!(frame.size().abs_diff_eq(size, 0.01));
+            assert_eq!(frame.union(shown), shown, "around {around}");
+        }
+    }
+
+    #[test]
+    fn a_picture_is_centred_on_its_subject_away_from_the_bank() {
+        let around = Vec2::new(300.0, -200.0);
+        assert_eq!(frame(around, Vec2::new(1280.0, 720.0)).center(), around);
+    }
+
+    #[test]
+    fn a_picture_larger_than_the_level_is_centred_on_it() {
+        let frame = frame(ARENA_SIZE, 2.0 * ARENA_SIZE);
+        assert_eq!(frame.center(), Vec2::ZERO);
+    }
+
+    #[test]
+    fn the_land_goes_on_without_a_seam_where_its_tile_repeats() {
+        let land = Land::new(3);
+        for along in 0..200 {
+            let along = along as f32 * TILE / 200.0;
+            for (edge, step) in [
+                (Vec2::new(0.0, along), Vec2::X),
+                (Vec2::new(along, 0.0), Vec2::Y),
+            ] {
+                let (here, there) = (edge + 0.5 * step, edge + (TILE + 0.5) * step);
+                assert!((land.height(here) - land.height(there)).abs() < 0.05);
+                let (here, there) = (land.color(here), land.color(there));
+                assert!((here.luminance() - there.luminance()).abs() < 0.02);
+            }
+        }
     }
 
     #[test]
@@ -341,6 +478,15 @@ mod tests {
         let second = laid(&mut app);
         assert!(second.0 != first.0);
         assert!(second.1 != first.1);
+    }
+
+    #[test]
+    fn every_run_lays_the_patches_of_its_ground_elsewhere_and_centres_none_on_the_start() {
+        let layouts: Vec<Vec2> = (0..20).map(|seed| Land::new(seed).patches_from()).collect();
+        for (index, layout) in layouts.iter().enumerate() {
+            assert_eq!(layout.fract(), Vec2::splat(0.5));
+            assert!(!layouts[..index].contains(layout));
+        }
     }
 
     #[test]
@@ -369,8 +515,8 @@ mod tests {
     fn the_ground_is_uneven_but_flat_enough_to_draw_its_slopes() {
         for seed in 0..5 {
             let land = Land::new(seed);
-            let slopes: Vec<f32> = all_over_the_arena()
-                .map(|at| (land.height(at + Vec2::X * TEXEL) - land.height(at)) / TEXEL)
+            let slopes: Vec<f32> = all_over_a_tile()
+                .map(|at| (land.height(at + Vec2::X * TILE_TEXEL) - land.height(at)) / TILE_TEXEL)
                 .collect();
             let steep = |least: f32| {
                 let steep = slopes.iter().filter(|slope| slope.abs() > least);
@@ -386,7 +532,7 @@ mod tests {
         let gold = Color::srgb(0.85, 0.55, 0.1).luminance();
         for seed in 0..5 {
             let land = Land::new(seed);
-            let brightest = all_over_the_arena()
+            let brightest = all_over_a_tile()
                 .map(|at| land.color(at).luminance())
                 .fold(0.0, f32::max);
             assert!(brightest < gold / 1.5, "{brightest} against {gold}");

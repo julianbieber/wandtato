@@ -39,7 +39,7 @@ rather than finished weapons.
 
 ## Art Style
 
-Dark, a horror look. The arena lies in near darkness, and the player fights inside the
+Dark, a horror look. The level lies in near darkness, and the player fights inside the
 warm, flickering light of their own lantern. Enemies are barely visible shapes until
 they step into it.
 
@@ -65,7 +65,11 @@ None to begin with.
 
 ## Levels/Progression
 
-One arena, ten waves of 30 seconds, more and tougher enemies each wave.
+One level, about three screens wide and three high, with a bank of earth around it. The
+picture follows the player and stops at the bank. Ten waves of 30 seconds, more and
+tougher enemies each wave. They arrive just out of sight, on every side where the level
+goes on, and those the player leaves far behind arrive again, so running away does not
+thin them out.
 
 ## Win/Lose Conditions
 

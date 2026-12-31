@@ -560,9 +560,10 @@ fn lift_spell(start: On<PointerDragStart>, mut commands: Commands) {
         .insert((Carried, Pickable::IGNORE, GlobalZIndex(CARRIED)));
 }
 
-fn carry_spell(drag: On<PointerDrag>, mut tiles: Query<&mut UiTransform>) {
+fn carry_spell(drag: On<PointerDrag>, ui_scale: Res<UiScale>, mut tiles: Query<&mut UiTransform>) {
     if let Ok(mut transform) = tiles.get_mut(drag.entity) {
-        transform.translation = Val2::px(drag.distance.x, drag.distance.y);
+        let distance = drag.distance / ui_scale.0;
+        transform.translation = Val2::px(distance.x, distance.y);
     }
 }
 

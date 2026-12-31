@@ -5,6 +5,7 @@ mod arena;
 pub mod autoplay;
 mod bag;
 mod bolt;
+mod camera;
 mod combat;
 mod debug_start;
 mod dread;
@@ -31,6 +32,8 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 
+pub use camera::PICTURE;
+
 use crate::{
     escape::{EscapeLayer, EscapePressed},
     screens::Screen,
@@ -49,6 +52,7 @@ impl Plugin for GameplayPlugin {
         add_rules(app);
         app.add_plugins((
             arena::ArenaPlugin,
+            camera::CameraPlugin,
             feedback::FeedbackPlugin,
             hud::HudPlugin,
             menus::MenusPlugin,

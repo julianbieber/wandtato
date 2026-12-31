@@ -804,6 +804,7 @@ mod tests {
         let shots = next_cast(&[Some(Spell::Bounce), Some(Spell::Spark)], 0)
             .unwrap()
             .shots;
+        enemy(&mut app, Kind::Brute, 0.0, FAR + 80.0 * Vec2::X);
         release(shots, FAR, Vec2::X, &mut app.world_mut().commands());
         app.world_mut().flush();
         let spark = only::<Projectile>(&mut app);

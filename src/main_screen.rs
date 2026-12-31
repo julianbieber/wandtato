@@ -14,6 +14,7 @@ use bevy::{
 
 use crate::{
     escape::{self, EscapeLayer, EscapePressed, EscapePriority},
+    gameplay::PICTURE,
     screens::Screen,
     theme::{ASH, NIGHT, button, heading},
     tooltip::{RegisterTooltip, Tooltip, TooltipContent, render_content},
@@ -149,8 +150,8 @@ fn setup_camera(mut commands: Commands) {
         Camera2d,
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::AutoMin {
-                min_width: 1280.0,
-                min_height: 720.0,
+                min_width: PICTURE.x,
+                min_height: PICTURE.y,
             },
             ..OrthographicProjection::default_2d()
         }),

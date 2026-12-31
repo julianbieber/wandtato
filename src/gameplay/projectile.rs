@@ -6,10 +6,12 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
-    arena::{ARENA_SIZE, clamp_to_arena},
+    arena::clamp_to_arena,
+    camera::battlefield,
     combat::{Hit, Radius, touching},
     enemy::Enemy,
     light::Light,
+    player::Player,
     spell::Shot,
 };
 
@@ -29,7 +31,9 @@ impl Plugin for ProjectilePlugin {
             Update,
             (
                 (fly, burn_out).in_set(Step::Move),
-                (strike, meet_edges).chain().in_set(Step::Collide),
+                (strike, meet_edges, leave_battlefield)
+                    .chain()
+                    .in_set(Step::Collide),
             ),
         );
     }
@@ -86,7 +90,7 @@ impl Explosion {
 }
 
 /// A complete projectile to spawn at `position`, lasting until it is spent, leaves
-/// the arena or the fight ends.
+/// the arena or the [`battlefield`], or the fight ends.
 pub fn projectile(projectile: Projectile, position: Vec2) -> impl Bundle {
     let radius = projectile.shot.radius;
     (
@@ -224,19 +228,28 @@ fn meet_edges(
     mut projectiles: Query<(Entity, &mut Transform, &mut Projectile)>,
     mut commands: Commands,
 ) {
-    let limit = ARENA_SIZE / 2.0;
     for (entity, mut transform, mut projectile) in &mut projectiles {
         let position = transform.translation.truncate();
-        let normal = if position.x.abs() > limit.x {
-            Vec2::new(-position.x.signum(), 0.0)
-        } else if position.y.abs() > limit.y {
-            Vec2::new(0.0, -position.y.signum())
-        } else {
+        let inside = clamp_to_arena(position, 0.0);
+        if inside == position {
             continue;
-        };
-        if projectile.bounce(normal, None) {
-            transform.translation = clamp_to_arena(position, 0.0).extend(transform.translation.z);
+        }
+        if projectile.bounce((inside - position).normalize_or_zero(), None) {
+            transform.translation = inside.extend(transform.translation.z);
         } else {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+fn leave_battlefield(
+    player: Single<&Transform, With<Player>>,
+    projectiles: Query<(Entity, &Transform), With<Projectile>>,
+    mut commands: Commands,
+) {
+    let battlefield = battlefield(player.translation.truncate());
+    for (entity, transform) in &projectiles {
+        if !battlefield.contains(transform.translation.truncate()) {
             commands.entity(entity).despawn();
         }
     }
@@ -248,6 +261,7 @@ mod tests {
     use crate::gameplay::{
         combat::{CombatPlugin, Health},
         enemy::{EnemyPlugin, enemy},
+        player::PlayerPlugin,
         testing::{count, playing, run_frames},
     };
 
@@ -312,13 +326,23 @@ mod tests {
     fn a_projectile_that_misses_is_gone_past_the_edge() {
         let mut app = playing(ProjectilePlugin);
         let fast = Shot {
-            speed: 1000.0,
+            speed: 3000.0,
             ..PLAIN
         };
         launch(&mut app, fast, Vec2::Y);
         run_frames(&mut app, 3);
         assert_eq!(count::<Projectile>(&mut app), 1);
         run_frames(&mut app, 1);
+        assert_eq!(count::<Projectile>(&mut app), 0);
+    }
+
+    #[test]
+    fn a_projectile_that_misses_is_gone_soon_after_it_left_the_picture() {
+        let mut app = playing((PlayerPlugin, ProjectilePlugin));
+        launch(&mut app, PLAIN, Vec2::X);
+        run_frames(&mut app, 12);
+        assert_eq!(count::<Projectile>(&mut app), 1);
+        run_frames(&mut app, 4);
         assert_eq!(count::<Projectile>(&mut app), 0);
     }
 
@@ -437,13 +461,13 @@ mod tests {
     fn a_bouncing_projectile_comes_back_from_the_edge_until_its_bounces_run_out() {
         let mut app = playing(ProjectilePlugin);
         let bouncy = Shot {
-            speed: 1000.0,
+            speed: 3000.0,
             bounces: 1,
             ..PLAIN
         };
         launch(&mut app, bouncy, Vec2::Y);
         run_frames(&mut app, 4);
-        assert_eq!(velocity(&mut app), Vec2::new(0.0, -1000.0));
+        assert_eq!(velocity(&mut app), Vec2::new(0.0, -3000.0));
         run_frames(&mut app, 6);
         assert_eq!(count::<Projectile>(&mut app), 1);
         run_frames(&mut app, 1);
