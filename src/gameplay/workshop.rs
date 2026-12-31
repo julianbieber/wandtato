@@ -125,7 +125,11 @@ fn spell_tile(spell: Spell) -> impl Bundle {
 fn tile_color(spell: Spell) -> Color {
     match spell {
         Spell::Spark => Color::srgb(1.0, 0.9, 0.4),
+        Spell::Bomb => Color::srgb(1.0, 0.6, 0.3),
         Spell::DoubleCast => Color::srgb(0.5, 0.8, 1.0),
+        Spell::DamageUp => Color::srgb(1.0, 0.5, 0.5),
+        Spell::Bounce => Color::srgb(0.6, 0.9, 0.5),
+        Spell::TriggerSpark => Color::srgb(0.8, 0.6, 1.0),
     }
 }
 
@@ -261,7 +265,7 @@ mod tests {
         let mut app = at_the_workshop();
         drag(&mut app, 0, 3);
         assert_eq!(
-            wand_slots(&mut app),
+            wand_slots(&mut app)[..4],
             [
                 None,
                 Some(Spell::Spark),

@@ -9,11 +9,9 @@ use super::{
     Step,
     enemy::Enemy,
     player::Player,
-    projectile::{Projectile, projectile},
+    projectile::release,
     spell::{Cast, Spell, next_cast},
 };
-
-const SHOT_SPACING: f32 = 14.0;
 
 pub struct WandPlugin;
 
@@ -56,6 +54,24 @@ impl Wand {
         }
     }
 
+    fn with_every_spell() -> Self {
+        Self {
+            slots: vec![
+                Some(Spell::DoubleCast),
+                Some(Spell::Spark),
+                Some(Spell::Spark),
+                None,
+                Some(Spell::TriggerSpark),
+                Some(Spell::Bomb),
+                Some(Spell::DamageUp),
+                Some(Spell::Bounce),
+                Some(Spell::Spark),
+            ],
+            mana_per_second: 35.0,
+            ..Self::starting()
+        }
+    }
+
     /// The slots in casting order.
     pub fn slots(&self) -> &[Option<Spell>] {
         &self.slots
@@ -92,7 +108,7 @@ impl Wand {
 }
 
 fn equip_player(player: On<Add<Player>>, mut commands: Commands) {
-    commands.spawn((Wand::starting(), ChildOf(player.entity)));
+    commands.spawn((Wand::with_every_spell(), ChildOf(player.entity)));
 }
 
 fn fire(
@@ -113,21 +129,8 @@ fn fire(
             continue;
         };
         let direction = (target - from).normalize_or(Vec2::X);
-        for (index, shot) in cast.shots.iter().enumerate() {
-            commands.spawn(projectile(
-                Projectile {
-                    velocity: direction * shot.speed,
-                    damage: shot.damage,
-                },
-                shot.radius,
-                from + direction.perp() * abreast(index, cast.shots.len()),
-            ));
-        }
+        release(cast.shots, from, direction, &mut commands);
     }
-}
-
-fn abreast(index: usize, count: usize) -> f32 {
-    (index as f32 - (count as f32 - 1.0) / 2.0) * SHOT_SPACING
 }
 
 fn nearest(from: Vec2, targets: impl Iterator<Item = Vec2>) -> Option<Vec2> {
@@ -144,7 +147,7 @@ mod tests {
         combat::{CombatPlugin, Health},
         enemy::enemy,
         player::PlayerPlugin,
-        projectile::ProjectilePlugin,
+        projectile::{Projectile, ProjectilePlugin},
         testing::{count, playing, run_frames},
     };
 
@@ -171,6 +174,13 @@ mod tests {
             next_slot: 0,
             pause: Duration::ZERO,
         }
+    }
+
+    fn hold(app: &mut App, wand: Wand) {
+        *app.world_mut()
+            .query::<&mut Wand>()
+            .single_mut(app.world_mut())
+            .unwrap() = wand;
     }
 
     fn cast_times(wand: &mut Wand, ticks: usize) -> Vec<usize> {
@@ -247,6 +257,7 @@ mod tests {
     #[test]
     fn the_player_waits_for_an_enemy_and_then_fires_pairs_with_pauses() {
         let mut app = playing((PlayerPlugin, WandPlugin));
+        hold(&mut app, Wand::starting());
         run_frames(&mut app, 5);
         assert_eq!(count::<Projectile>(&mut app), 0);
         app.world_mut()
@@ -262,6 +273,7 @@ mod tests {
     #[test]
     fn a_pair_flies_side_by_side_at_the_enemy() {
         let mut app = playing((PlayerPlugin, WandPlugin));
+        hold(&mut app, Wand::starting());
         app.world_mut()
             .spawn(enemy(STILL, 10.0, Vec2::new(0.0, -200.0)));
         run_frames(&mut app, 1);
@@ -279,11 +291,44 @@ mod tests {
     #[test]
     fn both_shots_of_a_pair_hit_a_distant_enemy() {
         let mut app = playing((CombatPlugin, PlayerPlugin, ProjectilePlugin, WandPlugin));
+        hold(&mut app, Wand::starting());
         let target = app
             .world_mut()
             .spawn(enemy(STILL, 100.0, Vec2::new(480.0, 0.0)))
             .id();
         run_frames(&mut app, 10);
         assert_eq!(app.world().get::<Health>(target).unwrap().current, 80.0);
+    }
+
+    #[test]
+    fn a_trigger_spark_followed_by_a_bomb_explodes_where_the_spark_hits() {
+        let mut app = playing((CombatPlugin, PlayerPlugin, ProjectilePlugin, WandPlugin));
+        let slots = [Some(Spell::TriggerSpark), Some(Spell::Bomb)];
+        hold(&mut app, wand(&slots, 90.0, 90.0));
+        let mut spawn = |x| {
+            let at = Vec2::new(x, 0.0);
+            app.world_mut().spawn(enemy(STILL, 100.0, at)).id()
+        };
+        let [struck, beside, beyond] = [180.0, 230.0, 330.0].map(&mut spawn);
+        run_frames(&mut app, 4);
+        let health = |entity| app.world().get::<Health>(entity).unwrap().current;
+        assert_eq!(health(struck), 65.0);
+        assert_eq!(health(beside), 75.0);
+        assert_eq!(health(beyond), 100.0);
+    }
+
+    #[test]
+    fn every_spell_can_be_found_in_the_wand_a_run_starts_with() {
+        let wand = Wand::with_every_spell();
+        for spell in [
+            Spell::Spark,
+            Spell::Bomb,
+            Spell::DoubleCast,
+            Spell::DamageUp,
+            Spell::Bounce,
+            Spell::TriggerSpark,
+        ] {
+            assert!(wand.slots().contains(&Some(spell)), "{spell:?}");
+        }
     }
 }
