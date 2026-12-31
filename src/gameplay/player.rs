@@ -62,7 +62,7 @@ fn spawn_player(mut commands: Commands) {
         Player,
         Health::full(HEALTH),
         Radius(RADIUS),
-        Sprite::from_color(Color::srgb(0.35, 0.75, 1.0), Vec2::splat(2.0 * RADIUS)),
+        Sprite::from_color(Color::srgb(0.4, 0.49, 0.6), Vec2::splat(2.0 * RADIUS)),
     ));
 }
 

@@ -14,6 +14,7 @@ mod gold;
 mod hud;
 mod items;
 mod light;
+mod looks;
 mod menus;
 mod player;
 mod projectile;
@@ -54,6 +55,7 @@ impl Plugin for GameplayPlugin {
             debug_start::DebugStartPlugin,
             light::LightPlugin,
             dread::DreadPlugin,
+            looks::LooksPlugin,
         ))
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
     }
