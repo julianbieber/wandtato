@@ -1,14 +1,17 @@
 //! When tooltips open and close: hover intent on anchors, the open chain each
 //! anchor owns, and closing that chain's top layer when Escape reaches it.
 
-use std::time::Duration;
+use std::{iter, time::Duration};
 
-use bevy::{picking::hover::Hovered, prelude::*};
+use bevy::{
+    picking::{events::PointerState, hover::Hovered},
+    prelude::*,
+};
 
 use super::{
     content::{TooltipContent, TooltipRegistry, warn_once_for_key},
     style::TooltipStyle,
-    view::open_layer,
+    view::{TooltipLayer, open_layer},
 };
 use crate::escape::EscapePressed;
 
@@ -17,6 +20,9 @@ use crate::escape::EscapePressed;
 /// `Key` shows the tooltip registered under that key in [`TooltipRegistry`];
 /// `Inline` carries its own content, and is the empty default. An unregistered key or empty content opens
 /// nothing and logs one warning. Mouse only: touch reports no hover.
+///
+/// A tooltip opened this way whose content holds no reference lets the pointer
+/// through to whatever it covers.
 #[derive(Component, Clone, Debug)]
 #[require(Hovered)]
 pub enum Tooltip {
@@ -73,6 +79,30 @@ pub(crate) fn track_hover_intent(
             pending.closing = Some(entity);
             pending.closing_for = Duration::ZERO;
         }
+    }
+}
+
+pub(crate) fn dragging(
+    pointers: Option<Res<PointerState>>,
+    layers: Query<(), With<TooltipLayer>>,
+    parents: Query<&ChildOf>,
+) -> bool {
+    pointers.is_some_and(|pointers| {
+        pointers
+            .pointer_buttons
+            .values()
+            .flat_map(|button| button.dragging.keys())
+            .any(|&dragged| {
+                !iter::once(dragged)
+                    .chain(parents.iter_ancestors(dragged))
+                    .any(|entity| layers.contains(entity))
+            })
+    })
+}
+
+pub(crate) fn close_every_chain(owners: Query<Entity, With<TooltipChain>>, mut commands: Commands) {
+    for owner in &owners {
+        commands.queue(move |world: &mut World| close_chain(world, owner));
     }
 }
 
@@ -199,7 +229,11 @@ fn forget_close(world: &mut World, owner: Entity) {
 
 #[cfg(test)]
 mod tests {
-    use bevy::ui_widgets::popover::Popover;
+    use bevy::{
+        ecs::system::RunSystemOnce,
+        picking::{events::DragEntry, pointer::PointerId},
+        ui_widgets::popover::Popover,
+    };
 
     use super::*;
     use crate::escape::{self, EscapeLayer, EscapePlugin, EscapePriority, press_escape};
@@ -327,5 +361,53 @@ mod tests {
         open(&mut app, b, false);
         assert_eq!(layers(&mut app, a), None);
         assert_eq!(layers(&mut app, b).map(|l| l.len()), Some(1));
+    }
+
+    fn drag(app: &mut App, dragged: Entity) -> bool {
+        let mut pointers = PointerState::default();
+        pointers
+            .get_mut(PointerId::Mouse, PointerButton::Primary)
+            .dragging
+            .insert(
+                dragged,
+                DragEntry {
+                    start_pos: Vec2::ZERO,
+                    latest_pos: Vec2::ZERO,
+                },
+            );
+        app.insert_resource(pointers);
+        app.world_mut().run_system_once(dragging).unwrap()
+    }
+
+    #[test]
+    fn only_a_drag_from_outside_the_tooltips_counts() {
+        let mut app = app();
+        let owner = anchor(&mut app);
+        let layer = open(&mut app, owner, true);
+        let inside = app.world().get::<Children>(layer).unwrap()[0];
+        assert!(drag(&mut app, owner));
+        assert!(!drag(&mut app, layer));
+        assert!(!drag(&mut app, inside));
+    }
+
+    fn catches_the_pointer(app: &mut App, content: &str, pin: bool) -> Vec<bool> {
+        let owner = anchor(app);
+        open_layer(app.world_mut(), owner, TooltipContent::new(content), pin);
+        app.world_mut().flush();
+        let layer = layers(app, owner).unwrap()[0];
+        let world = app.world_mut();
+        let mut children = world.query::<&Children>();
+        iter::once(layer)
+            .chain(children.query(world).iter_descendants(layer))
+            .map(|part| world.get::<Pickable>(part) != Some(&Pickable::IGNORE))
+            .collect()
+    }
+
+    #[test]
+    fn a_hover_tooltip_with_nothing_to_click_lets_the_pointer_through() {
+        let mut app = app();
+        assert_eq!(catches_the_pointer(&mut app, "body", false), [false; 4]);
+        assert!(!catches_the_pointer(&mut app, "[[key]]", false).contains(&false));
+        assert!(!catches_the_pointer(&mut app, "body", true).contains(&false));
     }
 }
