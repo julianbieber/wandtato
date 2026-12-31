@@ -1,19 +1,36 @@
 //! Spells, and the rules by which a row of them in slots turns into casts. Knows
 //! nothing of the world a cast happens in.
 
+use std::mem;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Spell {
     Spark,
+    Bomb,
     DoubleCast,
+    DamageUp,
+    Bounce,
+    TriggerSpark,
 }
 
 impl Spell {
-    pub const ALL: [Self; 2] = [Self::Spark, Self::DoubleCast];
+    pub const ALL: [Self; 6] = [
+        Self::Spark,
+        Self::Bomb,
+        Self::DoubleCast,
+        Self::DamageUp,
+        Self::Bounce,
+        Self::TriggerSpark,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Spark => "Spark",
+            Self::Bomb => "Bomb",
             Self::DoubleCast => "Double cast",
+            Self::DamageUp => "Damage up",
+            Self::Bounce => "Bounce",
+            Self::TriggerSpark => "Trigger spark",
         }
     }
 
@@ -21,7 +38,11 @@ impl Spell {
     pub fn description(self) -> &'static str {
         match self {
             Self::Spark => "Fast, cheap, low damage",
+            Self::Bomb => "Slow, explodes on hit",
             Self::DoubleCast => "Casts the next two spells together",
+            Self::DamageUp => "Next projectile deals double damage",
+            Self::Bounce => "Next projectile ricochets twice",
+            Self::TriggerSpark => "On hit, casts the next spell from the impact",
         }
     }
 
@@ -29,31 +50,61 @@ impl Spell {
     pub fn price(self) -> u32 {
         match self {
             Self::Spark => 5,
+            Self::Bomb => 12,
             Self::DoubleCast => 10,
+            Self::DamageUp => 8,
+            Self::Bounce => 6,
+            Self::TriggerSpark => 12,
         }
     }
 
     fn mana_cost(self) -> f32 {
         match self {
             Self::Spark => 5.0,
+            Self::Bomb => 10.0,
             Self::DoubleCast => 2.0,
+            Self::DamageUp => 4.0,
+            Self::Bounce => 3.0,
+            Self::TriggerSpark => 6.0,
         }
     }
 }
 
 /// A projectile a cast releases, before it has a place or a direction.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Shot {
     pub speed: f32,
     pub damage: f32,
     pub radius: f32,
+    /// How far around a hit the damage reaches. At zero only the body that was hit
+    /// takes it.
+    pub blast: f32,
+    /// How many times it flies on after hitting something.
+    pub bounces: u32,
+    /// Released from the place of every hit.
+    pub on_hit: Vec<Shot>,
 }
 
 const SPARK: Shot = Shot {
     speed: 600.0,
     damage: 10.0,
     radius: 4.0,
+    blast: 0.0,
+    bounces: 0,
+    on_hit: Vec::new(),
 };
+
+const BOMB: Shot = Shot {
+    speed: 250.0,
+    damage: 25.0,
+    radius: 8.0,
+    blast: 70.0,
+    bounces: 0,
+    on_hit: Vec::new(),
+};
+
+const DAMAGE_UP: f32 = 2.0;
+const BOUNCES: u32 = 2;
 
 /// Everything a single cast does.
 #[derive(Clone, PartialEq, Debug)]
@@ -68,7 +119,9 @@ pub struct Cast {
 }
 
 /// The cast that starts at slot `from`. A multicast that finds fewer spells than it
-/// asks for casts those there are. `None` if there is no spell at or after `from`.
+/// asks for casts those there are, and so does a trigger that finds none to release. A
+/// modifier with no projectile after it is wasted. `None` if there is no spell at or
+/// after `from`.
 pub fn next_cast(slots: &[Option<Spell>], from: usize) -> Option<Cast> {
     let mut spells = slots
         .iter()
@@ -78,24 +131,67 @@ pub fn next_cast(slots: &[Option<Spell>], from: usize) -> Option<Cast> {
         .peekable();
     spells.peek()?;
 
-    let mut shots = Vec::new();
-    let mut mana_cost = 0.0;
-    let mut wanted = 1;
-    while wanted > 0
-        && let Some((_, spell)) = spells.next()
-    {
-        wanted -= 1;
-        mana_cost += spell.mana_cost();
-        match spell {
-            Spell::Spark => shots.push(SPARK),
-            Spell::DoubleCast => wanted += 2,
-        }
-    }
+    let mut draw = Draw {
+        spells: &mut spells,
+        mana_cost: 0.0,
+        damage_factor: 1.0,
+        bounces: 0,
+    };
+    let shots = draw.shots(1);
+    let mana_cost = draw.mana_cost;
     Some(Cast {
         shots,
         mana_cost,
         next: spells.peek().map(|(slot, _)| *slot),
     })
+}
+
+struct Draw<'a, I> {
+    spells: &'a mut I,
+    mana_cost: f32,
+    damage_factor: f32,
+    bounces: u32,
+}
+
+impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
+    fn shots(&mut self, mut wanted: usize) -> Vec<Shot> {
+        let mut shots = Vec::new();
+        while wanted > 0
+            && let Some((_, spell)) = self.spells.next()
+        {
+            wanted -= 1;
+            self.mana_cost += spell.mana_cost();
+            match spell {
+                Spell::Spark => shots.push(self.modified(SPARK)),
+                Spell::Bomb => shots.push(self.modified(BOMB)),
+                Spell::TriggerSpark => {
+                    let spark = self.modified(SPARK);
+                    shots.push(Shot {
+                        on_hit: self.shots(1),
+                        ..spark
+                    });
+                }
+                Spell::DoubleCast => wanted += 2,
+                Spell::DamageUp => {
+                    self.damage_factor *= DAMAGE_UP;
+                    wanted += 1;
+                }
+                Spell::Bounce => {
+                    self.bounces += BOUNCES;
+                    wanted += 1;
+                }
+            }
+        }
+        shots
+    }
+
+    fn modified(&mut self, shot: Shot) -> Shot {
+        Shot {
+            damage: shot.damage * mem::replace(&mut self.damage_factor, 1.0),
+            bounces: shot.bounces + mem::take(&mut self.bounces),
+            ..shot
+        }
+    }
 }
 
 #[cfg(test)]
@@ -159,6 +255,104 @@ mod tests {
                 Some(Spark),
             ]),
             [(3, 19.0), (1, 5.0)]
+        );
+    }
+
+    fn first_shots(spells: &[Spell]) -> Vec<Shot> {
+        let slots: Vec<Option<Spell>> = spells.iter().copied().map(Some).collect();
+        next_cast(&slots, 0).unwrap().shots
+    }
+
+    #[test]
+    fn a_trigger_carries_the_next_spell_and_pays_for_it() {
+        assert_eq!(
+            next_cast(&[Some(TriggerSpark), None, Some(Bomb), Some(Spark)], 0),
+            Some(Cast {
+                shots: vec![Shot {
+                    on_hit: vec![BOMB],
+                    ..SPARK
+                }],
+                mana_cost: 16.0,
+                next: Some(3),
+            })
+        );
+    }
+
+    #[test]
+    fn a_trigger_with_nothing_after_it_is_a_spark() {
+        assert_eq!(first_shots(&[TriggerSpark]), [SPARK]);
+    }
+
+    #[test]
+    fn a_trigger_carries_a_whole_multicast() {
+        assert_eq!(
+            first_shots(&[TriggerSpark, DoubleCast, Bomb, Spark, Spark]),
+            [Shot {
+                on_hit: vec![BOMB, SPARK],
+                ..SPARK
+            }]
+        );
+    }
+
+    #[test]
+    fn a_trigger_within_a_multicast_leaves_the_rest_to_the_multicast() {
+        assert_eq!(
+            first_shots(&[DoubleCast, TriggerSpark, Bomb, Spark]),
+            [
+                Shot {
+                    on_hit: vec![BOMB],
+                    ..SPARK
+                },
+                SPARK
+            ]
+        );
+    }
+
+    #[test]
+    fn a_modifier_changes_only_the_next_projectile() {
+        let strong = Shot {
+            damage: 20.0,
+            ..SPARK
+        };
+        let bouncy = Shot {
+            bounces: 2,
+            ..SPARK
+        };
+        assert_eq!(
+            first_shots(&[DamageUp, DoubleCast, Spark, Spark]),
+            [strong.clone(), SPARK]
+        );
+        assert_eq!(
+            first_shots(&[DoubleCast, Bounce, Spark, Spark]),
+            [bouncy, SPARK]
+        );
+        assert_eq!(
+            first_shots(&[DamageUp, TriggerSpark, Bomb]),
+            [Shot {
+                on_hit: vec![BOMB],
+                ..strong
+            }]
+        );
+    }
+
+    #[test]
+    fn a_modifier_is_cast_together_with_its_projectile() {
+        assert_eq!(
+            casts(&[Some(DamageUp), Some(Spark), Some(Spark)]),
+            [(1, 9.0), (1, 5.0)]
+        );
+        assert_eq!(casts(&[Some(DamageUp)]), [(0, 4.0)]);
+    }
+
+    #[test]
+    fn modifiers_add_up() {
+        assert_eq!(
+            first_shots(&[DamageUp, DamageUp, Bounce, Bounce, Spark]),
+            [Shot {
+                damage: 40.0,
+                bounces: 4,
+                ..SPARK
+            }]
         );
     }
 

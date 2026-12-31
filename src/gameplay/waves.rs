@@ -166,6 +166,7 @@ mod tests {
         hud::HudPlugin,
         player::PlayerPlugin,
         projectile::{Projectile, projectile},
+        spell::{Spell, next_cast},
         testing::{FRAME, count, playing, run_frames},
     };
 
@@ -250,11 +251,9 @@ mod tests {
     fn the_end_of_a_wave_clears_the_arena_but_keeps_the_player_and_heals_them() {
         let mut app = run();
         run_frames(&mut app, 20);
-        let shot = Projectile {
-            velocity: Vec2::ZERO,
-            damage: 1.0,
-        };
-        app.world_mut().spawn(projectile(shot, 4.0, Vec2::ZERO));
+        let shot = next_cast(&[Some(Spell::Spark)], 0).unwrap().shots.remove(0);
+        app.world_mut()
+            .spawn(projectile(Projectile::new(shot, Vec2::X), Vec2::ZERO));
         player_health(&mut app).current = 1.0;
         assert!(count::<Enemy>(&mut app) > 0);
         end_wave(&mut app);
