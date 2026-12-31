@@ -7,7 +7,7 @@ use super::{
     Phase, Step,
     arena::clamp_to_arena,
     combat::{Health, Killed, Radius},
-    hud::Hud,
+    hud::HealthReadout,
 };
 use crate::screens::Screen;
 
@@ -19,8 +19,7 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(show_health)
-            .add_observer(lose_run)
+        app.add_observer(lose_run)
             .add_systems(OnEnter(Screen::Gameplay), spawn_player)
             .add_systems(
                 Update,
@@ -52,9 +51,6 @@ impl Default for Stats {
         }
     }
 }
-
-#[derive(Component)]
-struct HealthReadout;
 
 fn spawn_player(mut commands: Commands) {
     commands.spawn((
@@ -102,10 +98,6 @@ fn lose_run(
     if players.contains(killed.entity) {
         next.set(Phase::Lost);
     }
-}
-
-fn show_health(hud: On<Add<Hud>>, mut commands: Commands) {
-    commands.spawn((HealthReadout, Text::default(), ChildOf(hud.entity)));
 }
 
 fn update_health_readout(

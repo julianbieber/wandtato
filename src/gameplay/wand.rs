@@ -123,6 +123,37 @@ impl Wand {
         std::mem::replace(&mut self.slots[slot], spell)
     }
 
+    /// The slot of the spell the next cast starts with, or `None` if the wand holds
+    /// no spell.
+    pub fn next_spell(&self) -> Option<usize> {
+        (self.next_slot..self.slots.len()).find(|slot| self.slots[*slot].is_some())
+    }
+
+    /// How full the mana pool is, from 0 to 1.
+    pub fn mana_share(&self) -> f32 {
+        self.mana / self.design.max_mana
+    }
+
+    /// How full the mana pool has to be for the next cast, from 0 to 1. Zero if the
+    /// wand holds no spell.
+    pub fn needed_mana_share(&self) -> f32 {
+        next_cast(&self.slots, self.next_slot)
+            .map_or(0.0, |cast| self.needed_mana(&cast) / self.design.max_mana)
+    }
+
+    /// How much of the recharge after the last spell has passed, from 0 to 1. Stays at
+    /// 1 during the cast delay between two spells.
+    pub fn recharge_share(&self) -> f32 {
+        if self.next_slot > 0 {
+            return 1.0;
+        }
+        1.0 - self.pause.div_duration_f32(self.design.recharge)
+    }
+
+    fn needed_mana(&self, cast: &Cast) -> f32 {
+        cast.mana_cost.min(self.design.max_mana)
+    }
+
     fn pass_time(&mut self, delta: Duration) {
         self.pause = self.pause.saturating_sub(delta);
         let refilled = self.mana + self.design.mana_per_second * delta.as_secs_f32();
@@ -134,7 +165,7 @@ impl Wand {
             return None;
         }
         let cast = next_cast(&self.slots, self.next_slot)?;
-        if self.mana < cast.mana_cost.min(self.design.max_mana) {
+        if self.mana < self.needed_mana(&cast) {
             return None;
         }
         self.mana = (self.mana - cast.mana_cost).max(0.0);
@@ -275,6 +306,50 @@ mod tests {
         wand.pass_time(Duration::from_millis(500));
         assert_eq!(wand.try_cast().unwrap().shots.len(), 2);
         assert_eq!(wand.mana, 3.0);
+    }
+
+    #[test]
+    fn mana_and_the_mana_needed_are_shares_of_the_pool() {
+        let mut wand = wand(&[Some(Spell::Bomb), Some(Spell::Spark)], 20.0, 40.0);
+        assert_eq!((wand.mana_share(), wand.needed_mana_share()), (0.5, 0.25));
+        wand.try_cast();
+        assert_eq!((wand.mana_share(), wand.needed_mana_share()), (0.25, 0.125));
+    }
+
+    #[test]
+    fn no_more_mana_is_needed_than_the_pool_holds() {
+        assert_eq!(
+            wand(&[Some(Spell::Bomb)], 0.0, 4.0).needed_mana_share(),
+            1.0
+        );
+        assert_eq!(wand(&[None], 0.0, 4.0).needed_mana_share(), 0.0);
+    }
+
+    #[test]
+    fn the_recharge_runs_after_the_last_spell_only() {
+        let mut wand = wand(&[Some(Spell::Spark), Some(Spell::Spark)], 90.0, 90.0);
+        assert_eq!(wand.recharge_share(), 1.0);
+        wand.try_cast();
+        assert_eq!(wand.recharge_share(), 1.0);
+        wand.pass_time(Duration::from_millis(100));
+        wand.try_cast();
+        assert_eq!(wand.recharge_share(), 0.0);
+        wand.pass_time(Duration::from_millis(150));
+        assert_eq!(wand.recharge_share(), 0.5);
+        wand.pass_time(Duration::from_millis(150));
+        assert_eq!(wand.recharge_share(), 1.0);
+    }
+
+    #[test]
+    fn the_next_spell_is_the_first_one_not_yet_cast() {
+        let mut wand = wand(&[None, Some(Spell::Spark), Some(Spell::Bomb)], 90.0, 90.0);
+        assert_eq!(wand.next_spell(), Some(1));
+        wand.try_cast();
+        assert_eq!(wand.next_spell(), Some(2));
+        wand.pass_time(Duration::from_millis(100));
+        wand.try_cast();
+        assert_eq!(wand.next_spell(), Some(1));
+        assert_eq!(Wand::empty(Design::QUICK).next_spell(), None);
     }
 
     #[test]
