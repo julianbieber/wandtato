@@ -1,5 +1,5 @@
-//! The waves of a run: how long they last, how hard they are, and when and where
-//! their enemies arrive.
+//! The waves of a run: how long they last, how hard they are, and when, where and as
+//! which kind their enemies arrive.
 
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use super::{
     Phase, Step,
     arena::ARENA_SIZE,
     combat::Health,
-    enemy::{Enemy, enemy},
+    enemy::{Enemy, Kind, enemy_of_kind},
     hud::Hud,
     player::Player,
 };
@@ -18,6 +18,8 @@ use crate::screens::Screen;
 const WAVES: u32 = 10;
 const WAVE_LENGTH: Duration = Duration::from_secs(30);
 const SAFE_DISTANCE: f32 = 200.0;
+const FIRST_WAVE_WITH_RUNNERS: u32 = 3;
+const FIRST_WAVE_WITH_BRUTES: u32 = 5;
 
 pub struct WavesPlugin;
 
@@ -59,8 +61,8 @@ impl Wave {
 
 struct Difficulty {
     enemies: u32,
-    health: f32,
-    enemy: Enemy,
+    grunt_health: f32,
+    grunt: Enemy,
 }
 
 fn difficulty(wave: u32) -> Difficulty {
@@ -68,8 +70,8 @@ fn difficulty(wave: u32) -> Difficulty {
     let growth = harder as f32;
     Difficulty {
         enemies: 33 + 5 * harder,
-        health: 20.0 + 5.0 * growth,
-        enemy: Enemy {
+        grunt_health: 20.0 + 5.0 * growth,
+        grunt: Enemy {
             speed: 90.0 + 5.0 * growth,
             damage: 10.0 + growth,
         },
@@ -98,15 +100,16 @@ fn send_enemies(
     mut commands: Commands,
 ) {
     let Difficulty {
-        health,
-        enemy: kind,
+        grunt_health,
+        grunt,
         ..
     } = difficulty(wave.number);
     wave.arrivals.tick(time.delta());
     for _ in 0..wave.arrivals.times_finished_this_tick() {
         let position = arrival_point(wave.sent, player.translation.truncate());
+        let kind = arrival_kind(wave.number, wave.sent);
         wave.sent += 1;
-        commands.spawn(enemy(kind, health, position));
+        commands.spawn(enemy_of_kind(kind, grunt, grunt_health, position));
     }
 }
 
@@ -130,6 +133,16 @@ fn update_wave_readout(wave: Res<Wave>, mut readout: Single<&mut Text, With<Wave
         "Wave {}/{WAVES}   {seconds:.0} s",
         wave.number
     )));
+}
+
+fn arrival_kind(wave: u32, index: u32) -> Kind {
+    if wave >= FIRST_WAVE_WITH_BRUTES && index % 12 == 6 {
+        Kind::Brute
+    } else if wave >= FIRST_WAVE_WITH_RUNNERS && index % 3 == 2 {
+        Kind::Runner
+    } else {
+        Kind::Grunt
+    }
 }
 
 fn arrival_point(index: u32, player: Vec2) -> Vec2 {
@@ -223,10 +236,80 @@ mod tests {
         for number in 1..WAVES {
             let (now, next) = (difficulty(number), difficulty(number + 1));
             assert!(next.enemies > now.enemies);
-            assert!(next.health > now.health);
-            assert!(next.enemy.speed > now.enemy.speed);
-            assert!(next.enemy.damage > now.enemy.damage);
+            assert!(next.grunt_health > now.grunt_health);
+            assert!(next.grunt.speed > now.grunt.speed);
+            assert!(next.grunt.damage > now.grunt.damage);
         }
+    }
+
+    fn kinds(wave: u32) -> Vec<Kind> {
+        (0..difficulty(wave).enemies)
+            .map(|index| arrival_kind(wave, index))
+            .collect()
+    }
+
+    #[test]
+    fn runners_join_the_grunts_in_wave_three_and_brutes_in_wave_five() {
+        for number in 1..=WAVES {
+            let kinds = kinds(number);
+            assert!(kinds.contains(&Kind::Grunt));
+            assert_eq!(kinds.contains(&Kind::Runner), number >= 3, "wave {number}");
+            assert_eq!(kinds.contains(&Kind::Brute), number >= 5, "wave {number}");
+        }
+    }
+
+    #[test]
+    fn the_mix_keeps_a_waves_total_health_within_a_fifth_of_grunts_alone() {
+        for number in 1..=WAVES {
+            let kinds = kinds(number);
+            let mixed: f32 = kinds.iter().map(|kind| kind.traits().health).sum();
+            let share = mixed / kinds.len() as f32;
+            assert!((0.8..=1.2).contains(&share), "wave {number}: {share}");
+        }
+    }
+
+    #[test]
+    fn the_player_outruns_every_enemy_in_every_wave() {
+        let mut app = run();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        run_frames(&mut app, 1);
+        let player_speed = app
+            .world_mut()
+            .query_filtered::<&Transform, With<Player>>()
+            .single(app.world())
+            .unwrap()
+            .translation
+            .x
+            / FRAME;
+        for number in 1..=WAVES {
+            for kind in kinds(number) {
+                let speed = difficulty(number).grunt.speed * kind.traits().speed;
+                assert!(speed < player_speed, "{kind:?} in wave {number}: {speed}");
+            }
+        }
+    }
+
+    #[test]
+    fn arrivals_have_the_health_of_their_kind() {
+        let mut app = run();
+        app.insert_resource(Wave::new(5));
+        run_frames(&mut app, 60);
+        let sent = wave(&app).sent;
+        assert!(sent > 6);
+        let mut arrived: Vec<f32> = app
+            .world_mut()
+            .query_filtered::<&Health, With<Enemy>>()
+            .iter(app.world())
+            .map(|health| health.max)
+            .collect();
+        let mut expected: Vec<f32> = (0..sent)
+            .map(|index| arrival_kind(5, index).traits().health * difficulty(5).grunt_health)
+            .collect();
+        arrived.sort_by(f32::total_cmp);
+        expected.sort_by(f32::total_cmp);
+        assert_eq!(arrived, expected);
     }
 
     #[test]
@@ -277,7 +360,7 @@ mod tests {
             .iter(app.world())
             .next()
             .unwrap();
-        assert_eq!(health.max, difficulty(2).health);
+        assert_eq!(health.max, difficulty(2).grunt_health);
     }
 
     #[test]
