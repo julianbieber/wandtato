@@ -45,8 +45,13 @@ they step into it.
 
 Light is the main thing to play with: every projectile and enemy bolt carries a small
 light in its own colour, and an explosion lights up everything around it for a moment.
-Nothing may hit the player unseen, so the darkness is never complete. Numbers, HUD and
-menus stay bright.
+Nothing may hit the player unseen, so the darkness is never complete. Numbers and text
+stay bright and easy to read.
+
+Menus belong to the same night: near-black panels, letters the colour of bone, edges and
+buttons of dried red, and a typeface with a touch of blackletter. The main menu lies over
+a piece of the arena in the light of the lantern. Every spell has a symbol and a colour of
+its own, and wears both wherever it is shown.
 
 Creatures are seen from above. Each kind has a silhouette and glowing eyes of its own, so
 it can be told apart in the dark by its eyes alone. The player is a hooded figure with a

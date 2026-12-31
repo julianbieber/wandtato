@@ -1,21 +1,29 @@
 //! The strip below the arena that shows, for every wand the player holds, what it is
 //! about to cast and what it is waiting for.
 
-use bevy::prelude::*;
+use bevy::{prelude::*, text::LineHeight};
 
-use super::{Phase, Step, player::Player, wand::Wand, workshop::tile_color};
+use super::{
+    Phase, Step,
+    player::Player,
+    sigil::{color, shade, sigil},
+    spell::Spell,
+    wand::Wand,
+};
+use crate::theme::BONE;
 
-const SLOT_SIZE: f32 = 16.0;
+const SLOT_SIZE: f32 = 20.0;
 const BAR_WIDTH: f32 = 90.0;
 const BAR_HEIGHT: f32 = 6.0;
-const LABEL_WIDTH: f32 = 54.0;
+const LABEL_WIDTH: f32 = 50.0;
+const LABEL_SIZE: f32 = 12.0;
 
-const BACKDROP: Color = Color::srgba(0.02, 0.02, 0.03, 0.75);
-const TROUGH: Color = Color::srgb(0.16, 0.16, 0.19);
-const EMPTY_SLOT: Color = Color::srgb(0.2, 0.2, 0.24);
-const INK: Color = Color::srgb(0.75, 0.75, 0.78);
-const MANA: Color = Color::srgb(0.3, 0.55, 1.0);
-const RECHARGE: Color = Color::srgb(0.9, 0.65, 0.25);
+const BACKDROP: Color = Color::srgba(0.055, 0.041, 0.039, 0.85);
+const TROUGH: Color = Color::srgb(0.2, 0.15, 0.14);
+const EMPTY_SLOT: Color = Color::srgb(0.13, 0.1, 0.095);
+const NEXT: Color = BONE;
+const MANA: Color = Color::srgb(0.36, 0.56, 0.86);
+const RECHARGE: Color = Color::srgb(0.85, 0.42, 0.2);
 
 /// Shows the wands while a wave is being fought. Spells are expected to stay in their
 /// slots until it ends.
@@ -87,20 +95,21 @@ fn show_wands(
                         BackgroundColor(BACKDROP),
                     ))
                     .with_children(|row| {
-                        row.spawn(slots(entity, wand));
+                        show_slots(row, entity, wand);
                         row.spawn(bars(entity));
                     });
             }
         });
 }
 
-fn slots(entity: Entity, wand: &Wand) -> impl Bundle {
-    let slots: Vec<_> = wand
-        .slots()
-        .iter()
-        .enumerate()
-        .map(|(index, spell)| {
-            (
+fn show_slots(row: &mut ChildSpawnerCommands, entity: Entity, wand: &Wand) {
+    row.spawn(Node {
+        column_gap: px(2),
+        ..default()
+    })
+    .with_children(|slots| {
+        for (index, spell) in wand.slots().iter().enumerate() {
+            let mut slot = slots.spawn((
                 ShownSlot {
                     wand: entity,
                     index,
@@ -112,16 +121,23 @@ fn slots(entity: Entity, wand: &Wand) -> impl Bundle {
                     ..default()
                 },
                 BorderColor::all(Color::NONE),
-                BackgroundColor(spell.map_or(EMPTY_SLOT, tile_color)),
-            )
-        })
-        .collect();
+                BackgroundColor(spell.map_or(EMPTY_SLOT, |spell| shade(color(spell)))),
+            ));
+            if let Some(spell) = *spell {
+                slot.with_child(symbol(spell));
+            }
+        }
+    });
+}
+
+fn symbol(spell: Spell) -> impl Bundle {
     (
+        sigil(spell),
         Node {
-            column_gap: px(2),
+            width: percent(100),
+            height: percent(100),
             ..default()
         },
-        Children::spawn(slots),
     )
 }
 
@@ -149,7 +165,7 @@ fn bars(wand: Entity) -> impl Bundle {
                                     border: px(2).right(),
                                     ..layer()
                                 },
-                                BorderColor::all(Color::WHITE),
+                                BorderColor::all(NEXT),
                             ),
                         ],
                     ),
@@ -177,10 +193,11 @@ fn label(text: &str) -> impl Bundle {
     (
         Text::new(text),
         TextFont {
-            font_size: FontSize::Px(10.0),
+            font_size: FontSize::Px(LABEL_SIZE),
             ..default()
         },
-        TextColor(INK),
+        LineHeight::RelativeToFont(1.0),
+        TextColor(BONE),
         Node {
             width: px(LABEL_WIDTH),
             ..default()
@@ -216,7 +233,7 @@ fn mark_next_spell(wands: Query<&Wand>, mut slots: Query<(&ShownSlot, &mut Borde
     for (slot, mut border) in &mut slots {
         let next = wands.get(slot.wand).ok().and_then(Wand::next_spell);
         let color = if next == Some(slot.index) {
-            Color::WHITE
+            NEXT
         } else {
             Color::NONE
         };
@@ -241,7 +258,6 @@ mod tests {
     use crate::gameplay::{
         enemy::{Enemy, enemy},
         player::PlayerPlugin,
-        spell::Spell,
         testing::{count, playing, run_frames},
         wand::{Design, WandPlugin},
     };
@@ -302,9 +318,7 @@ mod tests {
         app.world_mut()
             .query::<(&ShownSlot, &BorderColor)>()
             .iter(app.world())
-            .filter(|(slot, border)| {
-                slot.wand == wand && **border == BorderColor::all(Color::WHITE)
-            })
+            .filter(|(slot, border)| slot.wand == wand && **border == BorderColor::all(NEXT))
             .map(|(slot, _)| slot.index)
             .collect()
     }
@@ -356,6 +370,20 @@ mod tests {
         assert_eq!(marked(&mut app, wand), [2]);
         run_frames(&mut app, 1);
         assert_eq!(marked(&mut app, wand), [1]);
+    }
+
+    #[test]
+    fn a_filled_slot_shows_the_symbol_of_its_spell_and_an_empty_one_nothing() {
+        let mut app = fight();
+        let wand = starting_wand(&mut app);
+        let held = app.world().get::<Wand>(wand).unwrap().slots().to_vec();
+        let mut slots = app.world_mut().query::<(&ShownSlot, Option<&Children>)>();
+        for (slot, children) in slots.iter(app.world()) {
+            let shown = children
+                .and_then(|children| app.world().get::<ImageNode>(children[0]))
+                .map(|image| image.rect);
+            assert_eq!(shown, held[slot.index].map(|spell| sigil(spell).rect));
+        }
     }
 
     #[test]

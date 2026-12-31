@@ -49,8 +49,8 @@ jobs:
         run: |
           wasm_bindgen=$(cargo metadata --locked --format-version 1 |
             jq -er '.packages[] | select(.name == "wasm-bindgen") | .version')
-          cargo binstall --version 0.1.0-alpha.2 --locked --no-confirm --git='https://github.com/TheBevyFlock/bevy_cli' bevy_cli
-          cargo binstall --version "=${wasm_bindgen}" --locked --no-confirm wasm-bindgen-cli
+          cargo binstall --version 0.1.0-alpha.2 --locked --no-confirm --force --git='https://github.com/TheBevyFlock/bevy_cli' bevy_cli
+          cargo binstall --version "=${wasm_bindgen}" --locked --no-confirm --force wasm-bindgen-cli
 
       - name: Install wasm-opt
         env:

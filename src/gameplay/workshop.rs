@@ -2,11 +2,12 @@
 //! starting the next one.
 
 use bevy::{
-    feathers::{controls::FeathersButton, theme::ThemedText},
+    feathers::theme::ThemedText,
     picking::events::{
         PointerClick, PointerDrag, PointerDragDrop, PointerDragEnd, PointerDragStart,
     },
     prelude::*,
+    text::LineHeight,
     ui::InteractionDisabled,
     ui_widgets::Activate,
 };
@@ -17,21 +18,29 @@ use super::{
     combat::Health,
     gold::Gold,
     items::Item,
-    menus::{leave, panel},
+    menus::{TITLE_SIZE, leave, panel},
     player::{Player, Stats},
     shop::{Shop, WandOffer, resale_value, sell_spell},
+    sigil::{color, shade, sigil},
     spell::Spell,
     wand::Wand,
 };
-use crate::tooltip::{Tooltip, TooltipContent};
+use crate::{
+    theme::{ASH, BONE, DRIED_BLOOD, HOLLOW, OLD_GOLD, button, heading},
+    tooltip::{Tooltip, TooltipContent},
+};
 
-const SLOT_WIDTH: f32 = 72.0;
+const SLOT_WIDTH: f32 = 78.0;
 const SLOT_HEIGHT: f32 = 52.0;
 const CARRIED: i32 = 1;
 const ABOVE_CARRIED: i32 = CARRIED + 1;
-const SELL_BACKGROUND: Color = Color::srgb(0.14, 0.11, 0.04);
-const SELL_BORDER: Color = Color::srgb(0.5, 0.4, 0.15);
-const SELL_BORDER_READY: Color = Color::srgb(1.0, 0.85, 0.3);
+const TILE_SYMBOL: f32 = 24.0;
+const CARD_SYMBOL: f32 = 24.0;
+const FADED: f32 = 0.35;
+const WOOD: Color = Color::srgb(0.8, 0.6, 0.4);
+const SELL_BACKGROUND: Color = Color::srgb(0.085, 0.062, 0.03);
+const SELL_BORDER: Color = Color::srgb(0.42, 0.31, 0.13);
+const SELL_BORDER_READY: Color = OLD_GOLD;
 
 pub struct WorkshopPlugin;
 
@@ -98,6 +107,7 @@ struct Card {
     price: u32,
     color: Color,
     affordable: bool,
+    symbol: Option<ImageNode>,
     tooltip: Option<Tooltip>,
 }
 
@@ -118,7 +128,7 @@ fn show_workshop(mut commands: Commands) {
         DespawnOnExit<Phase>(Phase::Break)
         @panel(70.0)
         Children [
-            Text("Wave survived")
+            @heading("Wave survived", TITLE_SIZE)
             --
             @caption("")
             StatsReadout
@@ -128,7 +138,7 @@ fn show_workshop(mut commands: Commands) {
             ShopRow
             Node { column_gap: px(8) }
             --
-            @FeathersButton { @caption: bsn! { Text("") RerollLabel ThemedText } }
+            @button(bsn_list! { Text("") RerollLabel ThemedText })
             RerollButton
             Node { align_self: AlignSelf::Start }
             on(reroll)
@@ -145,10 +155,10 @@ fn show_workshop(mut commands: Commands) {
             --
             Node { column_gap: px(8) }
             Children [
-                @FeathersButton { @caption: bsn! { Text("Next wave") ThemedText } }
+                @button(bsn_list! { Text("Next wave") ThemedText })
                 on(start_next_wave)
                 --
-                @FeathersButton { @caption: bsn! { Text("Leave run") ThemedText } }
+                @button(bsn_list! { Text("Leave run") ThemedText })
                 on(leave)
             ]
         ]
@@ -166,7 +176,9 @@ fn reroll(_: On<Activate>, mut shop: ResMut<Shop>, mut gold: ResMut<Gold>) {
 fn caption(text: &'static str) -> impl Scene {
     bsn! {
         Text({text})
-        TextFont { font_size: FontSize::Px(14.0) }
+        TextFont { font_size: FontSize::Px(15.0) }
+        LineHeight::RelativeToFont(1.1)
+        TextColor({BONE})
     }
 }
 
@@ -194,8 +206,8 @@ fn lay_out_wands(
                 },
                 ChildOf(*list),
                 children![
-                    wand_label(wand.design().name, 14.0, 116.0),
-                    wand_label(wand.design().figures(), 12.0, 124.0),
+                    wand_label(wand.design().name, 16.0, 104.0),
+                    wand_label(wand.design().figures(), 13.0, 104.0),
                 ],
             ))
             .id();
@@ -207,7 +219,8 @@ fn lay_out_wands(
 
 fn wand_label(text: impl Into<String>, size: f32, width: f32) -> impl Bundle {
     (
-        card_text(text, size, Color::WHITE),
+        written(text, size, BONE),
+        LineHeight::RelativeToFont(1.0),
         Node {
             width: px(width),
             flex_shrink: 0.0,
@@ -240,7 +253,7 @@ fn spawn_sell_area(commands: &mut Commands, row: Entity) {
             ChildOf(row),
             children![(
                 SellLabel,
-                card_text("", 14.0, Color::WHITE),
+                card_text("", 16.0, BONE),
                 Node {
                     padding: px(4).all(),
                     ..default()
@@ -260,11 +273,11 @@ fn spawn_slot(commands: &mut Commands, row: Entity, slot: Slot) {
                 width: px(SLOT_WIDTH),
                 height: px(SLOT_HEIGHT),
                 border: px(2).all(),
-                padding: px(4).all(),
+                padding: px(1).all(),
                 ..default()
             },
-            BorderColor::all(Color::srgb(0.45, 0.45, 0.55)),
-            BackgroundColor(Color::srgb(0.08, 0.08, 0.1)),
+            BorderColor::all(DRIED_BLOOD),
+            BackgroundColor(HOLLOW),
             ChildOf(row),
         ))
         .observe(drop_spell);
@@ -280,9 +293,10 @@ fn lay_out_shop(row: On<Add<ShopRow>>, shop: Res<Shop>, mut commands: Commands) 
                     flex_basis: px(0),
                     flex_grow: 1.0,
                     height: px(120),
-                    padding: px(8).all(),
+                    padding: px(6).all(),
+                    border: px(2).all(),
                     flex_direction: FlexDirection::Column,
-                    row_gap: px(4),
+                    row_gap: px(3),
                     ..default()
                 },
                 ChildOf(row.entity),
@@ -347,24 +361,46 @@ fn fill_offers(
         place.despawn_children();
         let Some(card) = card else {
             place.insert((
-                BackgroundColor(Color::srgb(0.08, 0.08, 0.1)),
-                children![card_text("Sold", 14.0, Color::srgb(0.6, 0.6, 0.6))],
+                BackgroundColor(HOLLOW),
+                BorderColor::all(HOLLOW),
+                children![card_text("Sold", 16.0, ASH)],
             ));
             continue;
         };
-        let (background, ink) = if card.affordable {
-            (card.color, Color::BLACK)
+        let inks = if card.affordable {
+            [card.color, BONE, OLD_GOLD]
         } else {
-            (Color::srgb(0.2, 0.2, 0.22), Color::srgb(0.65, 0.65, 0.65))
+            [ASH; 3]
+        };
+        let (background, edge) = if card.affordable {
+            (shade(card.color), card.color.mix(&HOLLOW, 0.4))
+        } else {
+            (HOLLOW, card.color.mix(&HOLLOW, 0.8))
         };
         place.insert((
             BackgroundColor(background),
+            BorderColor::all(edge),
             children![
-                card_text(card.name, 16.0, ink),
-                card_text(card.description, 12.0, ink),
-                card_text(format!("{} gold", card.price), 14.0, ink),
+                card_text(card.name, 18.0, inks[0]),
+                card_text(card.description, 14.0, inks[1]),
+                card_text(format!("{} gold", card.price), 16.0, inks[2]),
             ],
         ));
+        if let Some(mut symbol) = card.symbol {
+            if !card.affordable {
+                symbol.color.set_alpha(FADED);
+            }
+            place.with_child((
+                symbol,
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(4),
+                    top: px(4),
+                    ..square(CARD_SYMBOL)
+                },
+                Pickable::IGNORE,
+            ));
+        }
         if let Some(tooltip) = card.tooltip {
             place.with_child((
                 tooltip,
@@ -386,8 +422,9 @@ fn spell_card(spell: Spell, affordable: bool) -> Card {
         name: spell.name(),
         description: spell.description().to_owned(),
         price: spell.price(),
-        color: tile_color(spell),
+        color: color(spell),
         affordable,
+        symbol: Some(sigil(spell)),
         tooltip: Some(spell_tooltip(spell)),
     }
 }
@@ -397,8 +434,9 @@ fn item_card(item: Item, affordable: bool) -> Card {
         name: item.name(),
         description: item.description().to_owned(),
         price: item.price(),
-        color: Color::srgb(0.9, 0.9, 0.85),
+        color: BONE,
         affordable,
+        symbol: None,
         tooltip: None,
     }
 }
@@ -408,8 +446,9 @@ fn wand_card(wand: WandOffer, affordable: bool) -> Card {
         name: wand.design.name,
         description: wand.design.figures(),
         price: wand.price,
-        color: Color::srgb(0.85, 0.7, 0.5),
+        color: WOOD,
         affordable,
+        symbol: None,
         tooltip: None,
     }
 }
@@ -465,6 +504,10 @@ fn update_sell_area(
 }
 
 fn card_text(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+    (written(text, size, color), LineHeight::RelativeToFont(1.1))
+}
+
+fn written(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (
         Text::new(text),
         TextFont {
@@ -483,16 +526,25 @@ fn spell_tile(spell: Spell) -> impl Bundle {
         Node {
             width: percent(100),
             height: percent(100),
+            flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             ..default()
         },
-        BackgroundColor(tile_color(spell)),
-        children![(
-            card_text(spell.name(), 13.0, Color::BLACK),
-            TextLayout::justify(Justify::Center),
-        )],
+        BackgroundColor(shade(color(spell))),
+        children![
+            (sigil(spell), square(TILE_SYMBOL), Pickable::IGNORE),
+            card_text(spell.name(), 14.0, BONE),
+        ],
     )
+}
+
+fn square(side: f32) -> Node {
+    Node {
+        width: px(side),
+        height: px(side),
+        ..default()
+    }
 }
 
 fn spell_tooltip(spell: Spell) -> Tooltip {
@@ -500,17 +552,6 @@ fn spell_tooltip(spell: Spell) -> Tooltip {
     lines.extend(spell.damage().map(|damage| format!("Damage {damage}")));
     lines.push(format!("Mana cost {}", spell.mana_cost()));
     Tooltip::Inline(TooltipContent::new(&lines.join("\n")).with_title(spell.name()))
-}
-
-pub fn tile_color(spell: Spell) -> Color {
-    match spell {
-        Spell::Spark => Color::srgb(1.0, 0.9, 0.4),
-        Spell::Bomb => Color::srgb(1.0, 0.6, 0.3),
-        Spell::DoubleCast => Color::srgb(0.5, 0.8, 1.0),
-        Spell::DamageUp => Color::srgb(1.0, 0.5, 0.5),
-        Spell::Bounce => Color::srgb(0.6, 0.9, 0.5),
-        Spell::TriggerSpark => Color::srgb(0.8, 0.6, 1.0),
-    }
 }
 
 fn lift_spell(start: On<PointerDragStart>, mut commands: Commands) {
@@ -710,8 +751,9 @@ mod tests {
             .map(|index| {
                 let slot = entity_of(app, Slot::Wand(wand, index));
                 let tile = *app.world().get::<Children>(slot)?.first()?;
-                let label = *app.world().get::<Children>(tile)?.first()?;
-                Some(app.world().get::<Text>(label)?.0.clone())
+                let parts = app.world().get::<Children>(tile)?.iter();
+                let mut texts = parts.filter_map(|part| app.world().get::<Text>(part));
+                texts.next().map(|text| text.0.clone())
             })
             .collect()
     }
@@ -857,6 +899,45 @@ mod tests {
             .map(|spell| spell.map(|spell| spell.name().to_owned()))
             .collect();
         assert_eq!(shown(&mut app), expected);
+    }
+
+    fn symbols_in(app: &mut App, place: Entity) -> Vec<Option<Rect>> {
+        let mut children = app.world_mut().query::<&Children>();
+        children
+            .query(app.world())
+            .iter_descendants(place)
+            .filter_map(|part| app.world().get::<ImageNode>(part))
+            .map(|image| image.rect)
+            .collect()
+    }
+
+    #[test]
+    fn a_spell_wears_its_symbol_in_the_shop_the_bag_and_the_wand() {
+        let mut app = at_the_workshop();
+        app.world_mut()
+            .resource_mut::<Bag>()
+            .put(0, Some(Spell::Bomb));
+        run_frames(&mut app, 1);
+        let in_bag = entity_of(&mut app, Slot::Bag(0));
+        assert_eq!(symbols_in(&mut app, in_bag), [sigil(Spell::Bomb).rect]);
+
+        let wand = wand(&mut app, 0);
+        let in_wand = entity_of(&mut app, Slot::Wand(wand, 0));
+        assert_eq!(
+            symbols_in(&mut app, in_wand),
+            [sigil(Spell::DoubleCast).rect]
+        );
+
+        for gold in [0, 1000] {
+            app.insert_resource(Gold(gold));
+            run_frames(&mut app, 1);
+            let offered = app.world().resource::<Shop>().spells()[1].unwrap();
+            let card = card_of(&mut app, Offer::Spell(1));
+            assert_eq!(symbols_in(&mut app, card), [sigil(offered).rect]);
+        }
+        click(&mut app, Offer::Spell(1));
+        let card = card_of(&mut app, Offer::Spell(1));
+        assert_eq!(symbols_in(&mut app, card), []);
     }
 
     #[test]

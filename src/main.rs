@@ -1,17 +1,15 @@
-//! Builds the app: the engine, UI and game plugins, and the theme they share. Started
-//! with `autoplay` it prints how whole runs of the game went instead of opening it.
+//! Builds the app: the engine, UI and game plugins, and starts it. Called with
+//! `autoplay` it prints how whole runs of the game went instead of opening it.
 
 use std::{env, ops::RangeInclusive};
 
-use bevy::{
-    feathers::{FeathersPlugins, dark_theme::create_dark_theme, theme::UiTheme},
-    prelude::*,
-};
+use bevy::{feathers::FeathersPlugins, prelude::*};
 
 use crate::{
     escape::EscapePlugin,
     gameplay::autoplay::{play_all, table_head},
     screens::ScreenPlugin,
+    theme::ThemePlugin,
     tooltip::TooltipPlugin,
 };
 
@@ -19,6 +17,7 @@ mod escape;
 mod gameplay;
 mod main_screen;
 mod screens;
+mod theme;
 mod tooltip;
 
 const SEEDS: RangeInclusive<u64> = 1..=10;
@@ -32,11 +31,11 @@ fn main() -> AppExit {
         .add_plugins((
             DefaultPlugins,
             FeathersPlugins,
+            ThemePlugin,
             EscapePlugin,
             TooltipPlugin,
             ScreenPlugin,
         ))
-        .insert_resource(UiTheme(create_dark_theme()))
         .run()
 }
 
