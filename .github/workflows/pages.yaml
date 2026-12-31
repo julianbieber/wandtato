@@ -1,0 +1,97 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push replaces a waiting run and never cancels a running one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # Build the web bundle.
+  build:
+    name: Build web
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      pages: ${{ steps.pages.outputs.source }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: extractions/setup-just@v3
+
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: web-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@v1.31.0
+
+      - name: Install Bevy CLI and wasm-bindgen
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          wasm_bindgen=$(cargo metadata --locked --format-version 1 |
+            jq -er '.packages[] | select(.name == "wasm-bindgen") | .version')
+          cargo binstall --version 0.1.0-alpha.2 --locked --no-confirm --git='https://github.com/TheBevyFlock/bevy_cli' bevy_cli
+          cargo binstall --version "=${wasm_bindgen}" --locked --no-confirm wasm-bindgen-cli
+
+      - name: Build web
+        run: just build-web
+
+      - name: Check that Pages is switched on
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if source=$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type 2>error.txt); then
+            echo "source=${source}" >> "${GITHUB_OUTPUT}"
+          elif grep -q 'HTTP 404' error.txt; then
+            source=off
+          else
+            cat error.txt >&2
+            exit 1
+          fi
+          if [ "${source}" != workflow ]; then
+            echo '::warning title=Not deployed::The web build works, but GitHub Pages is not set to deploy from Actions. Choose "GitHub Actions" under Settings > Pages > Source, then run this workflow again.'
+          fi
+
+      - name: Upload web bundle
+        if: steps.pages.outputs.source == 'workflow'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/bevy_web/web-release/wandtato
+
+  # Deploy the web bundle to GitHub Pages.
+  deploy:
+    name: Deploy
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.pages == 'workflow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v5
