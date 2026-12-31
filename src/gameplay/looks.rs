@@ -41,13 +41,13 @@ const LANTERN_COLOR: LinearRgba = LinearRgba::rgb(3.0, 1.3, 0.25);
 const SPARK_LENGTH: f32 = 6.0;
 const BOMB_LENGTH: f32 = 3.0;
 const BOLT_LENGTH: f32 = 4.0;
-const EXPLOSION_Z: f32 = 1.9;
+const EXPLOSION_Z: f32 = -0.5;
 const SHOT_Z: f32 = 2.1;
 const BOLT_Z: f32 = 2.2;
 
 const EXPLOSION_TEXELS: f32 = 160.0;
 const EXPLOSION_FRAMES: f32 = 5.0;
-const EXPLOSION_OPACITY: f32 = 0.8;
+const EXPLOSION_COLOR: Color = Color::srgb(1.0, 0.6, 0.26);
 
 const FUSE_AT: Vec2 = Vec2::new(-1.8, 0.0);
 const FUSE_SIZE: f32 = 13.0;
@@ -407,7 +407,7 @@ fn dress_explosion(
         return;
     };
     sprite.image = pictures.explosion.clone();
-    sprite.color = Color::WHITE.with_alpha(EXPLOSION_OPACITY);
+    sprite.color = EXPLOSION_COLOR;
     sprite.rect = Some(flames(0.0));
     transform.translation.z = EXPLOSION_Z;
     transform.rotation = Quat::from_rotation_z(added.entity.index_u32() as f32);
@@ -829,6 +829,20 @@ mod tests {
         assert_eq!(step(&app, explosion), Some(flames(0.0)));
         run_frames(&mut app, 1);
         assert_eq!(step(&app, explosion), Some(flames(0.5)));
+    }
+
+    #[test]
+    fn an_explosion_hides_neither_the_player_nor_an_enemy() {
+        let mut app = fight();
+        let player = player(&mut app);
+        let enemies = KINDS.map(|kind| enemy(&mut app, kind, 0.0, FAR));
+        let bodies = enemies.map(|enemy| transform(&app, enemy).translation.z);
+        let player = transform(&app, player).translation.z;
+        cast(&mut app, Spell::Bomb, FAR, Vec2::X);
+        run_frames(&mut app, 1);
+        let explosion = only::<Explosion>(&mut app);
+        let fire = transform(&app, explosion).translation.z;
+        assert!(bodies.into_iter().chain([player]).all(|body| body > fire));
     }
 
     #[test]
