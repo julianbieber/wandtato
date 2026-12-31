@@ -9,7 +9,7 @@ use super::{
     combat::{Killed, Radius, touching},
     enemy::Enemy,
     hud::Hud,
-    player::Player,
+    player::{Player, Stats},
 };
 use crate::screens::Screen;
 
@@ -62,14 +62,14 @@ fn gold_piece(position: Vec2) -> impl Bundle {
 }
 
 fn pick_up(
-    player: Single<(&Transform, &Radius), With<Player>>,
+    player: Single<(&Transform, &Stats), With<Player>>,
     pieces: Query<(Entity, &Transform, &Radius), With<GoldPiece>>,
     mut gold: ResMut<Gold>,
     mut commands: Commands,
 ) {
-    let (player_at, player_radius) = *player;
+    let (player_at, stats) = *player;
     for (piece, piece_at, radius) in &pieces {
-        if touching(piece_at, *radius, player_at, *player_radius) {
+        if touching(piece_at, *radius, player_at, Radius(stats.reach)) {
             gold.0 += PIECE_VALUE;
             commands.entity(piece).despawn();
         }
@@ -89,9 +89,10 @@ mod tests {
     use super::*;
     use crate::gameplay::{
         arena::{ARENA_SIZE, clamp_to_arena},
-        combat::{CombatPlugin, Hit},
+        combat::{CombatPlugin, Health, Hit},
         enemy::{EnemyPlugin, enemy},
         hud::HudPlugin,
+        items::Item,
         player::PlayerPlugin,
         testing::{count, playing, run_frames},
     };
@@ -212,6 +213,30 @@ mod tests {
         put_player_at(&mut app, clamp_to_arena(corner, radius));
         run_frames(&mut app, 1);
         assert_eq!(held(&app), PIECE_VALUE);
+    }
+
+    #[test]
+    fn a_magnet_picks_up_gold_from_30_further_away() {
+        let edge = Stats::default().reach + RADIUS;
+        for (distance, without, with) in
+            [(edge - 1.0, 1, 1), (edge + 29.0, 0, 1), (edge + 31.0, 0, 0)]
+        {
+            for (magnet, expected) in [(false, without), (true, with)] {
+                let mut app = fight();
+                let player = player(&mut app);
+                if magnet {
+                    let (mut health, mut stats) = app
+                        .world_mut()
+                        .query::<(&mut Health, &mut Stats)>()
+                        .get_mut(app.world_mut(), player)
+                        .unwrap();
+                    Item::Magnet.apply(&mut health, &mut stats);
+                }
+                kill_enemy_at(&mut app, Vec2::new(distance, 0.0));
+                run_frames(&mut app, 1);
+                assert_eq!(held(&app), expected, "magnet {magnet} at {distance}");
+            }
+        }
     }
 
     #[test]

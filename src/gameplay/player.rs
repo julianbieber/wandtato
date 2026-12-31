@@ -1,4 +1,5 @@
-//! The player's body: how the keyboard moves it, and the run ending with its health.
+//! The player's body: what it is capable of, how the keyboard moves it, and the run
+//! ending with its health.
 
 use bevy::prelude::*;
 
@@ -29,7 +30,28 @@ impl Plugin for PlayerPlugin {
 }
 
 #[derive(Component)]
+#[require(Stats)]
 pub struct Player;
+
+/// What the player's body can do besides taking hits. The default is what every run
+/// starts with.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub struct Stats {
+    /// In units per second.
+    pub speed: f32,
+    /// How near the edge of a piece of gold has to be to the player's centre to be
+    /// picked up.
+    pub reach: f32,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            speed: SPEED,
+            reach: RADIUS,
+        }
+    }
+}
 
 #[derive(Component)]
 struct HealthReadout;
@@ -47,11 +69,12 @@ fn spawn_player(mut commands: Commands) {
 fn move_player(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    mut player: Single<&mut Transform, With<Player>>,
+    player: Single<(&mut Transform, &Stats), With<Player>>,
 ) {
-    let step = direction(&keys) * SPEED * time.delta_secs();
-    let target = clamp_to_arena(player.translation.truncate() + step, RADIUS);
-    player.translation = target.extend(player.translation.z);
+    let (mut at, stats) = player.into_inner();
+    let step = direction(&keys) * stats.speed * time.delta_secs();
+    let target = clamp_to_arena(at.translation.truncate() + step, RADIUS);
+    at.translation = target.extend(at.translation.z);
 }
 
 fn direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
@@ -135,6 +158,18 @@ mod tests {
         let mut app = playing(PlayerPlugin);
         hold(&mut app, &[KeyCode::KeyD, KeyCode::KeyS], 1);
         assert!((position(&mut app).length() - SPEED * FRAME).abs() < 0.01);
+    }
+
+    #[test]
+    fn more_speed_moves_the_player_further() {
+        let mut app = playing(PlayerPlugin);
+        app.world_mut()
+            .query::<&mut Stats>()
+            .single_mut(app.world_mut())
+            .unwrap()
+            .speed = 2.0 * SPEED;
+        hold(&mut app, &[KeyCode::KeyD], 1);
+        assert!((position(&mut app).x - 2.0 * SPEED * FRAME).abs() < 0.01);
     }
 
     #[test]

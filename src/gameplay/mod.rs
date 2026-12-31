@@ -7,6 +7,7 @@ mod combat;
 mod enemy;
 mod gold;
 mod hud;
+mod items;
 mod menus;
 mod player;
 mod projectile;
