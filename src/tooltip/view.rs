@@ -54,12 +54,21 @@ fn render_content_into(world: &mut World, node: Entity, content: &TooltipContent
         .get_resource::<TooltipStyle>()
         .cloned()
         .unwrap_or_default();
+    let wrapping = Node {
+        max_width: style.max_width,
+        flex_shrink: 0.0,
+        ..default()
+    };
     if let Some(title) = &content.title {
         world.spawn((
-            Text::new(title),
-            TextFont::from_font_size(style.title_font_size),
-            ThemeTextColor(TOOLTIP_TITLE),
+            Node::default(),
             ChildOf(node),
+            children![(
+                Text::new(title),
+                TextFont::from_font_size(style.title_font_size),
+                wrapping.clone(),
+                ThemeTextColor(TOOLTIP_TITLE),
+            )],
         ));
     }
     let body_box = world.spawn((Node::default(), ChildOf(node))).id();
@@ -67,10 +76,7 @@ fn render_content_into(world: &mut World, node: Entity, content: &TooltipContent
         .spawn((
             Text::default(),
             TextFont::from_font_size(style.body_font_size),
-            Node {
-                max_width: style.max_width,
-                ..default()
-            },
+            wrapping,
             ThemeTextColor(TOOLTIP_TEXT),
             ChildOf(body_box),
         ))
@@ -261,6 +267,11 @@ pub(crate) fn open_layer(world: &mut World, from: Entity, content: TooltipConten
         .observe(close_layer_on_escape)
         .id();
     render_content_into(world, layer, &content);
+    if !pin && content.body.iter().all(|span| span.key.is_none()) {
+        world
+            .entity_mut(layer)
+            .insert_recursive::<Children>(Pickable::IGNORE);
+    }
     if let Some(mut chain) = world.get_mut::<TooltipChain>(owner) {
         chain.layers.push(layer);
         chain.pinned |= pin;

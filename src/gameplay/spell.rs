@@ -34,6 +34,16 @@ impl Spell {
         }
     }
 
+    /// The sort of spell it is, for the player.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Spark | Self::Bomb => "Projectile",
+            Self::DoubleCast => "Multicast",
+            Self::DamageUp | Self::Bounce => "Modifier",
+            Self::TriggerSpark => "Trigger",
+        }
+    }
+
     /// What the spell does, in a few words for the player.
     pub fn description(self) -> &'static str {
         match self {
@@ -58,7 +68,15 @@ impl Spell {
         }
     }
 
-    fn mana_cost(self) -> f32 {
+    /// What its own projectile deals when nothing modifies it, or `None` for a spell
+    /// that releases none.
+    pub fn damage(self) -> Option<f32> {
+        let cast = next_cast(&[Some(self)], 0)?;
+        cast.shots.first().map(|shot| shot.damage)
+    }
+
+    /// What it adds to the mana cost of the cast it is part of.
+    pub fn mana_cost(self) -> f32 {
         match self {
             Self::Spark => 5.0,
             Self::Bomb => 10.0,
@@ -255,6 +273,14 @@ mod tests {
                 Some(Spark),
             ]),
             [(3, 19.0), (1, 5.0)]
+        );
+    }
+
+    #[test]
+    fn only_spells_with_a_projectile_of_their_own_have_damage() {
+        assert_eq!(
+            Spell::ALL.map(Spell::damage),
+            [Some(10.0), Some(25.0), None, None, None, Some(10.0)]
         );
     }
 

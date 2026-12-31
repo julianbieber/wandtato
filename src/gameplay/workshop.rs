@@ -23,6 +23,7 @@ use super::{
     spell::Spell,
     wand::Wand,
 };
+use crate::tooltip::{Tooltip, TooltipContent};
 
 const SLOT_WIDTH: f32 = 72.0;
 const SLOT_HEIGHT: f32 = 52.0;
@@ -91,6 +92,7 @@ struct Card {
     price: u32,
     color: Color,
     affordable: bool,
+    tooltip: Option<Tooltip>,
 }
 
 #[derive(Component)]
@@ -318,6 +320,19 @@ fn fill_offers(
                 card_text(format!("{} gold", card.price), 14.0, ink),
             ],
         ));
+        if let Some(tooltip) = card.tooltip {
+            place.with_child((
+                tooltip,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    top: px(0),
+                    width: percent(100),
+                    height: percent(100),
+                    ..default()
+                },
+            ));
+        }
     }
 }
 
@@ -328,6 +343,7 @@ fn spell_card(spell: Spell, affordable: bool) -> Card {
         price: spell.price(),
         color: tile_color(spell),
         affordable,
+        tooltip: Some(spell_tooltip(spell)),
     }
 }
 
@@ -338,6 +354,7 @@ fn item_card(item: Item, affordable: bool) -> Card {
         price: item.price(),
         color: Color::srgb(0.9, 0.9, 0.85),
         affordable,
+        tooltip: None,
     }
 }
 
@@ -348,6 +365,7 @@ fn wand_card(wand: WandOffer, affordable: bool) -> Card {
         price: wand.price,
         color: Color::srgb(0.85, 0.7, 0.5),
         affordable,
+        tooltip: None,
     }
 }
 
@@ -397,6 +415,7 @@ fn card_text(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
 fn spell_tile(spell: Spell) -> impl Bundle {
     (
         SpellTile,
+        spell_tooltip(spell),
         Node {
             width: percent(100),
             height: percent(100),
@@ -410,6 +429,13 @@ fn spell_tile(spell: Spell) -> impl Bundle {
             TextLayout::justify(Justify::Center),
         )],
     )
+}
+
+fn spell_tooltip(spell: Spell) -> Tooltip {
+    let mut lines = vec![spell.kind().to_owned(), spell.description().to_owned()];
+    lines.extend(spell.damage().map(|damage| format!("Damage {damage}")));
+    lines.push(format!("Mana cost {}", spell.mana_cost()));
+    Tooltip::Inline(TooltipContent::new(&lines.join("\n")).with_title(spell.name()))
 }
 
 fn tile_color(spell: Spell) -> Color {
@@ -497,7 +523,8 @@ mod tests {
         camera::NormalizedRenderTarget,
         picking::{
             backend::HitData,
-            events::Pointer,
+            events::{DragEntry, Pointer, PointerState},
+            hover::Hovered,
             pointer::{Location, PointerButton, PointerId},
         },
     };
@@ -515,6 +542,7 @@ mod tests {
             waves::WavesPlugin,
         },
         screens::Screen,
+        tooltip::{TooltipPlugin, view::TooltipLayer},
     };
 
     fn at_the_workshop() -> App {
@@ -526,6 +554,7 @@ mod tests {
             BagPlugin,
             GoldPlugin,
             ShopPlugin,
+            TooltipPlugin,
             add_rows,
         ));
         app.world_mut()
@@ -655,7 +684,8 @@ mod tests {
         let lines = app.world().get::<Children>(card).unwrap().iter();
         (
             lines
-                .map(|line| app.world().get::<Text>(line).unwrap().0.clone())
+                .filter_map(|line| app.world().get::<Text>(line))
+                .map(|text| text.0.clone())
                 .collect(),
             app.world().get::<BackgroundColor>(card).unwrap().0,
         )
@@ -931,6 +961,114 @@ mod tests {
         app.insert_resource(Gold(2));
         run_frames(&mut app, 1);
         assert!(!reroll_shown(&mut app).1);
+    }
+
+    fn point_at(app: &mut App, place: Entity) {
+        let anchors: Vec<(Entity, bool)> = app
+            .world_mut()
+            .query_filtered::<(Entity, &ChildOf), With<Hovered>>()
+            .iter(app.world())
+            .map(|(anchor, parent)| (anchor, parent.parent() == place))
+            .collect();
+        for (anchor, hovered) in anchors {
+            if app.world().get::<Hovered>(anchor) != Some(&Hovered(hovered)) {
+                app.world_mut().entity_mut(anchor).insert(Hovered(hovered));
+            }
+        }
+        run_frames(app, 30);
+    }
+
+    fn tooltip_shown(app: &mut App) -> Option<String> {
+        let layer = app
+            .world_mut()
+            .query_filtered::<Entity, With<TooltipLayer>>()
+            .iter(app.world())
+            .next()?;
+        let mut children = app.world_mut().query::<&Children>();
+        let texts: Vec<String> = children
+            .query(app.world())
+            .iter_descendants(layer)
+            .filter_map(|part| {
+                let title = app.world().get::<Text>(part).map(|text| text.0.clone());
+                title.or_else(|| Some(app.world().get::<TextSpan>(part)?.0.clone()))
+            })
+            .filter(|text| !text.is_empty())
+            .collect();
+        Some(texts.join("\n"))
+    }
+
+    const BOMB_TOOLTIP: &str = "Bomb\nProjectile\nSlow, explodes on hit\nDamage 25\nMana cost 10";
+
+    #[test]
+    fn pointing_at_a_spell_in_the_wand_or_the_bag_explains_it() {
+        let mut app = at_the_workshop();
+        app.world_mut()
+            .resource_mut::<Bag>()
+            .put(0, Some(Spell::Bomb));
+        run_frames(&mut app, 1);
+        assert_eq!(tooltip_shown(&mut app), None);
+        let in_bag = entity_of(&mut app, Slot::Bag(0));
+        point_at(&mut app, in_bag);
+        assert_eq!(tooltip_shown(&mut app).as_deref(), Some(BOMB_TOOLTIP));
+
+        let wand = wand(&mut app, 0);
+        let in_wand = entity_of(&mut app, Slot::Wand(wand, 0));
+        point_at(&mut app, in_wand);
+        assert_eq!(
+            tooltip_shown(&mut app).as_deref(),
+            Some("Double cast\nMulticast\nCasts the next two spells together\nMana cost 2")
+        );
+    }
+
+    #[test]
+    fn pointing_at_a_spell_in_the_shop_explains_it_until_it_is_bought() {
+        let mut app = at_the_workshop();
+        app.insert_resource(Gold(1000));
+        run_frames(&mut app, 1);
+        let offered = app.world().resource::<Shop>().spells()[1].unwrap();
+        let card = card_of(&mut app, Offer::Spell(1));
+        point_at(&mut app, card);
+        let shown = tooltip_shown(&mut app).unwrap();
+        assert!(shown.starts_with(offered.name()));
+        assert!(shown.ends_with(&format!("Mana cost {}", offered.mana_cost())));
+
+        click(&mut app, Offer::Spell(1));
+        assert_eq!(tooltip_shown(&mut app), None);
+    }
+
+    #[test]
+    fn dragging_a_spell_closes_its_tooltip_and_opens_no_other_on_the_way() {
+        let mut app = at_the_workshop();
+        app.world_mut()
+            .resource_mut::<Bag>()
+            .put(0, Some(Spell::Bomb));
+        run_frames(&mut app, 1);
+        let from = entity_of(&mut app, Slot::Bag(0));
+        point_at(&mut app, from);
+        assert!(tooltip_shown(&mut app).is_some());
+
+        let tile = app.world().get::<Children>(from).unwrap()[0];
+        let mut pointers = PointerState::default();
+        let entry = DragEntry {
+            start_pos: Vec2::ZERO,
+            latest_pos: Vec2::ZERO,
+        };
+        pointers
+            .get_mut(PointerId::Mouse, PointerButton::Primary)
+            .dragging
+            .insert(tile, entry);
+        app.insert_resource(pointers);
+        run_frames(&mut app, 1);
+        assert_eq!(tooltip_shown(&mut app), None);
+
+        let wand = wand(&mut app, 0);
+        let over = entity_of(&mut app, Slot::Wand(wand, 1));
+        point_at(&mut app, over);
+        assert_eq!(tooltip_shown(&mut app), None);
+
+        app.insert_resource(PointerState::default());
+        run_frames(&mut app, 30);
+        assert!(tooltip_shown(&mut app).unwrap().starts_with("Spark"));
     }
 
     #[test]
