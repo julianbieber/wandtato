@@ -2,6 +2,7 @@
 //! a run spawns is gone once the screen is left.
 
 mod arena;
+mod bag;
 mod combat;
 mod enemy;
 mod gold;
@@ -9,6 +10,7 @@ mod hud;
 mod menus;
 mod player;
 mod projectile;
+mod shop;
 mod spell;
 mod wand;
 mod waves;
@@ -30,6 +32,7 @@ impl Plugin for GameplayPlugin {
         add_run_flow(app);
         app.add_plugins((
             arena::ArenaPlugin,
+            bag::BagPlugin,
             combat::CombatPlugin,
             enemy::EnemyPlugin,
             gold::GoldPlugin,
@@ -37,6 +40,7 @@ impl Plugin for GameplayPlugin {
             menus::MenusPlugin,
             player::PlayerPlugin,
             projectile::ProjectilePlugin,
+            shop::ShopPlugin,
             wand::WandPlugin,
             waves::WavesPlugin,
             workshop::WorkshopPlugin,

@@ -8,10 +8,28 @@ pub enum Spell {
 }
 
 impl Spell {
+    pub const ALL: [Self; 2] = [Self::Spark, Self::DoubleCast];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Spark => "Spark",
             Self::DoubleCast => "Double cast",
+        }
+    }
+
+    /// What the spell does, in a few words for the player.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Spark => "Fast, cheap, low damage",
+            Self::DoubleCast => "Casts the next two spells together",
+        }
+    }
+
+    /// The price in gold.
+    pub fn price(self) -> u32 {
+        match self {
+            Self::Spark => 5,
+            Self::DoubleCast => 10,
         }
     }
 

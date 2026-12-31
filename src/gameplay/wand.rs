@@ -61,11 +61,11 @@ impl Wand {
         &self.slots
     }
 
-    /// Exchanges the contents of two slots. The wand's next cast starts over from the
-    /// first slot. Panics if either slot does not exist.
-    pub fn swap_slots(&mut self, a: usize, b: usize) {
-        self.slots.swap(a, b);
+    /// Puts `spell` in a slot, or empties it, and returns what was there. The wand's
+    /// next cast starts over from the first slot. Panics if there is no such slot.
+    pub fn put(&mut self, slot: usize, spell: Option<Spell>) -> Option<Spell> {
         self.next_slot = 0;
+        std::mem::replace(&mut self.slots[slot], spell)
     }
 
     fn pass_time(&mut self, delta: Duration) {
@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn swapping_slots_changes_the_casts_and_starts_over_from_the_left() {
+    fn changing_a_slot_changes_the_casts_and_starts_over_from_the_left() {
         let slots = [
             Some(Spell::Spark),
             Some(Spell::DoubleCast),
@@ -199,7 +199,8 @@ mod tests {
         ];
         let mut wand = wand(&slots, 90.0, 90.0);
         assert_eq!(wand.try_cast().unwrap().shots.len(), 1);
-        wand.swap_slots(0, 1);
+        assert_eq!(wand.put(0, Some(Spell::DoubleCast)), Some(Spell::Spark));
+        wand.put(1, Some(Spell::Spark));
         wand.pass_time(Duration::from_secs(1));
         assert_eq!(wand.try_cast().unwrap().shots.len(), 2);
     }

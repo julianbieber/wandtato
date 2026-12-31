@@ -69,12 +69,13 @@ pub fn panel(width: f32) -> impl Scene {
         Node {
             position_type: PositionType::Absolute,
             left: percent((100.0 - width) / 2.0),
-            top: percent(30),
+            top: percent(50),
             width: percent(width),
             padding: UiRect::all(px(24)),
             flex_direction: FlexDirection::Column,
             row_gap: px(12),
         }
+        UiTransform { translation: Val2::percent(0.0, -50.0) }
         ThemeBackgroundColor(tokens::WINDOW_BG)
     }
 }
