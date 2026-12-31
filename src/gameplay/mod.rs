@@ -2,6 +2,7 @@
 //! a run spawns is gone once the screen is left.
 
 mod arena;
+pub mod autoplay;
 mod bag;
 mod bolt;
 mod combat;
@@ -40,23 +41,12 @@ pub struct GameplayPlugin;
 
 impl Plugin for GameplayPlugin {
     fn build(&self, app: &mut App) {
-        add_run_flow(app);
-        limit_frame_length(app);
+        add_rules(app);
         app.add_plugins((
             arena::ArenaPlugin,
-            bag::BagPlugin,
-            bolt::BoltPlugin,
-            combat::CombatPlugin,
-            enemy::EnemyPlugin,
             feedback::FeedbackPlugin,
-            gold::GoldPlugin,
             hud::HudPlugin,
             menus::MenusPlugin,
-            player::PlayerPlugin,
-            projectile::ProjectilePlugin,
-            shop::ShopPlugin,
-            wand::WandPlugin,
-            waves::WavesPlugin,
             workshop::WorkshopPlugin,
         ))
         .add_plugins((debug_start::DebugStartPlugin, light::LightPlugin))
@@ -95,6 +85,23 @@ pub enum Step {
     Fire,
     /// Bodies that touch affect each other.
     Collide,
+}
+
+fn add_rules(app: &mut App) {
+    add_run_flow(app);
+    limit_frame_length(app);
+    app.add_plugins((
+        bag::BagPlugin,
+        bolt::BoltPlugin,
+        combat::CombatPlugin,
+        enemy::EnemyPlugin,
+        gold::GoldPlugin,
+        player::PlayerPlugin,
+        projectile::ProjectilePlugin,
+        shop::ShopPlugin,
+        wand::WandPlugin,
+        waves::WavesPlugin,
+    ));
 }
 
 fn add_run_flow(app: &mut App) {
