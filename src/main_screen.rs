@@ -19,6 +19,7 @@ use crate::{
 };
 
 const NAME: &str = "Wandtato";
+const CAN_QUIT: bool = cfg!(not(target_family = "wasm"));
 
 const HELP: [(&str, &str); 6] = [
     (
@@ -81,7 +82,7 @@ const GLOSSARY: [(&str, &str, &str); 9] = [
         "projectile",
         "Projectile",
         "A spell that flies at the enemy. Spark is fast and weak. Bomb is slow, and its \
-         explosion hurts everything around the hit.",
+         explosion hurts every enemy around the hit.",
     ),
     (
         "modifier",
@@ -148,10 +149,11 @@ fn setup_camera(mut commands: Commands) {
 }
 
 fn setup_ui(mut commands: Commands) {
-    commands.spawn_scene(main_root());
+    commands.spawn_scene(main_root(CAN_QUIT));
 }
 
-fn main_root() -> impl Scene {
+fn main_root(can_quit: bool) -> impl Scene {
+    let quit_button: Vec<_> = can_quit.then(quit_button).into_iter().collect();
     bsn! {
         DespawnOnExit<Screen>(Screen::Main)
         Node {
@@ -180,12 +182,18 @@ fn main_root() -> impl Scene {
             Tooltip::Key("help")
             AutoFocus
             --
-            @FeathersButton{
-                @caption: bsn! {Text("Quit") ThemedText}
-            }
-            on(quit)
-            AutoFocus
+            {quit_button}
         ]
+    }
+}
+
+fn quit_button() -> impl Scene {
+    bsn! {
+        @FeathersButton{
+            @caption: bsn! {Text("Quit") ThemedText}
+        }
+        on(quit)
+        AutoFocus
     }
 }
 
@@ -287,6 +295,47 @@ mod tests {
         let mut app = showing(Screen::Main);
         let mut texts = app.world_mut().query::<&Text>();
         assert!(texts.iter(app.world()).any(|text| text.0 == NAME));
+    }
+
+    fn texts_of_a_menu(can_quit: bool) -> Vec<String> {
+        let mut app = showing(Screen::Help);
+        let menu = app
+            .world_mut()
+            .spawn_scene(main_root(can_quit))
+            .unwrap()
+            .id();
+        let world = app.world();
+        world
+            .entity(menu)
+            .get::<Children>()
+            .unwrap()
+            .iter()
+            .flat_map(|child| {
+                std::iter::once(child).chain(
+                    world
+                        .get::<Children>(child)
+                        .into_iter()
+                        .flat_map(|captions| captions.iter()),
+                )
+            })
+            .filter_map(|entity| world.get::<Text>(entity))
+            .map(|text| text.0.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_menu_that_cannot_quit_offers_only_play_and_help() {
+        assert_eq!(texts_of_a_menu(false), [NAME, "Play!", "Help"]);
+    }
+
+    #[test]
+    fn a_menu_that_can_quit_offers_it_last() {
+        assert_eq!(texts_of_a_menu(true), [NAME, "Play!", "Help", "Quit"]);
+    }
+
+    #[test]
+    fn only_the_web_build_cannot_quit() {
+        assert_eq!(CAN_QUIT, !cfg!(target_arch = "wasm32"));
     }
 
     #[test]
