@@ -3,7 +3,7 @@ import wandtato::gameplay::light::{light_at, light_count, lights, reveal, scatte
 
 const STEEPEST: f32 = 2.0;
 const TILE: f32 = 896.0;
-const PATCH: f32 = 330.0;
+const PATCH: f32 = 660.0;
 const CHOICES: f32 = 9.0;
 const LIGHT_HEIGHT: f32 = 0.1;
 const LIGHT_GAIN: f32 = 1.7;
