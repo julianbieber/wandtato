@@ -18,12 +18,13 @@ use super::{
     items::Item,
     menus::{leave, panel},
     player::{Player, Stats},
-    shop::Shop,
+    shop::{Shop, WandOffer},
     spell::Spell,
     wand::Wand,
 };
 
-const SLOT_SIZE: f32 = 72.0;
+const SLOT_WIDTH: f32 = 72.0;
+const SLOT_HEIGHT: f32 = 52.0;
 
 pub struct WorkshopPlugin;
 
@@ -35,17 +36,24 @@ impl Plugin for WorkshopPlugin {
 }
 
 fn add_rows(app: &mut App) {
-    app.add_observer(lay_out_wand)
-        .add_observer(lay_out_bag)
+    app.add_observer(lay_out_bag)
         .add_observer(lay_out_shop)
         .add_systems(
             Update,
-            (fill_slots, fill_offers, update_stats_readout).run_if(in_state(Phase::Break)),
+            (
+                (lay_out_wands, fill_slots).chain(),
+                fill_offers,
+                update_stats_readout,
+            )
+                .run_if(in_state(Phase::Break)),
         );
 }
 
 #[derive(Component, Default, Clone)]
-struct WandRow;
+struct WandList;
+
+#[derive(Component)]
+struct WandRow(Entity);
 
 #[derive(Component, Default, Clone)]
 struct BagRow;
@@ -55,7 +63,7 @@ struct ShopRow;
 
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 enum Slot {
-    Wand(usize),
+    Wand(Entity, usize),
     Bag(usize),
 }
 
@@ -63,6 +71,7 @@ enum Slot {
 enum Offer {
     Spell(usize),
     Item,
+    Wand,
 }
 
 #[derive(Component, Default, Clone)]
@@ -70,7 +79,7 @@ struct StatsReadout;
 
 struct Card {
     name: &'static str,
-    description: &'static str,
+    description: String,
     price: u32,
     color: Color,
     affordable: bool,
@@ -82,33 +91,36 @@ struct SpellTile;
 fn show_workshop(mut commands: Commands) {
     commands.spawn_scene(bsn! {
         DespawnOnExit<Phase>(Phase::Break)
-        @panel(56.0)
+        @panel(70.0)
         Children [
             Text("Wave survived")
             --
             @caption("")
             StatsReadout
             --
-            @caption("Shop: click a spell or an item to buy it, items work at once")
+            @caption("Shop: click an offer to buy it, items work at once")
             --
             ShopRow
             Node { column_gap: px(8) }
             --
-            @caption("Wand: casts from left to right, drag spells to move them")
+            @caption("Wands, three at most: each casts from left to right, drag spells to move them")
             --
-            WandRow
-            Node { column_gap: px(8) }
+            WandList
+            Node { flex_direction: FlexDirection::Column, row_gap: px(8) }
             --
-            @caption("Bag: bought spells, not cast until dragged to the wand")
+            @caption("Bag: bought spells, not cast until dragged to a wand")
             --
             BagRow
             Node { column_gap: px(8) }
             --
-            @FeathersButton { @caption: bsn! { Text("Next wave") ThemedText } }
-            on(start_next_wave)
-            --
-            @FeathersButton { @caption: bsn! { Text("Leave run") ThemedText } }
-            on(leave)
+            Node { column_gap: px(8) }
+            Children [
+                @FeathersButton { @caption: bsn! { Text("Next wave") ThemedText } }
+                on(start_next_wave)
+                --
+                @FeathersButton { @caption: bsn! { Text("Leave run") ThemedText } }
+                on(leave)
+            ]
         ]
     });
 }
@@ -124,10 +136,50 @@ fn caption(text: &'static str) -> impl Scene {
     }
 }
 
-fn lay_out_wand(row: On<Add<WandRow>>, wand: Single<&Wand>, mut commands: Commands) {
-    for index in 0..wand.slots().len() {
-        spawn_slot(&mut commands, row.entity, Slot::Wand(index));
+fn lay_out_wands(
+    list: Single<Entity, With<WandList>>,
+    rows: Query<&WandRow>,
+    held: Single<&Children, With<Player>>,
+    wands: Query<&Wand>,
+    mut commands: Commands,
+) {
+    for entity in held.iter() {
+        let Ok(wand) = wands.get(entity) else {
+            continue;
+        };
+        if rows.iter().any(|row| row.0 == entity) {
+            continue;
+        }
+        let row = commands
+            .spawn((
+                WandRow(entity),
+                Node {
+                    column_gap: px(8),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                ChildOf(*list),
+                children![
+                    wand_label(wand.design().name, 14.0, 116.0),
+                    wand_label(wand.design().figures(), 12.0, 124.0),
+                ],
+            ))
+            .id();
+        for index in 0..wand.slots().len() {
+            spawn_slot(&mut commands, row, Slot::Wand(entity, index));
+        }
     }
+}
+
+fn wand_label(text: impl Into<String>, size: f32, width: f32) -> impl Bundle {
+    (
+        card_text(text, size, Color::WHITE),
+        Node {
+            width: px(width),
+            flex_shrink: 0.0,
+            ..default()
+        },
+    )
 }
 
 fn lay_out_bag(row: On<Add<BagRow>>, bag: Res<Bag>, mut commands: Commands) {
@@ -141,8 +193,8 @@ fn spawn_slot(commands: &mut Commands, row: Entity, slot: Slot) {
         .spawn((
             slot,
             Node {
-                width: px(SLOT_SIZE),
-                height: px(SLOT_SIZE),
+                width: px(SLOT_WIDTH),
+                height: px(SLOT_HEIGHT),
                 border: px(2).all(),
                 padding: px(4).all(),
                 ..default()
@@ -156,13 +208,14 @@ fn spawn_slot(commands: &mut Commands, row: Entity, slot: Slot) {
 
 fn lay_out_shop(row: On<Add<ShopRow>>, shop: Res<Shop>, mut commands: Commands) {
     let spells = (0..shop.spells().len()).map(Offer::Spell);
-    for offer in spells.chain([Offer::Item]) {
+    for offer in spells.chain([Offer::Item, Offer::Wand]) {
         commands
             .spawn((
                 offer,
                 Node {
-                    width: percent(24),
-                    height: px(108),
+                    flex_basis: px(0),
+                    flex_grow: 1.0,
+                    height: px(120),
                     padding: px(8).all(),
                     flex_direction: FlexDirection::Column,
                     row_gap: px(4),
@@ -175,20 +228,25 @@ fn lay_out_shop(row: On<Add<ShopRow>>, shop: Res<Shop>, mut commands: Commands) 
 }
 
 fn fill_slots(
-    wand: Single<Ref<Wand>>,
+    wands: Query<Ref<Wand>>,
     bag: Res<Bag>,
     slots: Query<(Entity, Ref<Slot>)>,
     mut commands: Commands,
 ) {
     for (entity, slot) in &slots {
-        if !wand.is_changed() && !bag.is_changed() && !slot.is_added() {
+        let (changed, spell) = match *slot {
+            Slot::Wand(wand, index) => {
+                let Ok(wand) = wands.get(wand) else {
+                    continue;
+                };
+                (wand.is_changed(), wand.slots()[index])
+            }
+            Slot::Bag(index) => (bag.is_changed(), bag.places()[index]),
+        };
+        if !changed && !slot.is_added() {
             continue;
         }
         commands.entity(entity).despawn_children();
-        let spell = match *slot {
-            Slot::Wand(index) => wand.slots()[index],
-            Slot::Bag(index) => bag.places()[index],
-        };
         if let Some(spell) = spell {
             commands
                 .spawn((spell_tile(spell), ChildOf(entity)))
@@ -203,6 +261,7 @@ fn fill_offers(
     shop: Res<Shop>,
     gold: Res<Gold>,
     bag: Res<Bag>,
+    wands: Query<&Wand>,
     offers: Query<(Entity, Ref<Offer>)>,
     mut commands: Commands,
 ) {
@@ -216,6 +275,9 @@ fn fill_offers(
             Offer::Item => shop
                 .item()
                 .map(|item| item_card(item, shop.can_buy_item(*gold))),
+            Offer::Wand => shop
+                .wand()
+                .map(|wand| wand_card(wand, shop.can_buy_wand(*gold, wands.iter().len()))),
         };
         let mut place = commands.entity(entity);
         place.despawn_children();
@@ -245,7 +307,7 @@ fn fill_offers(
 fn spell_card(spell: Spell, affordable: bool) -> Card {
     Card {
         name: spell.name(),
-        description: spell.description(),
+        description: spell.description().to_owned(),
         price: spell.price(),
         color: tile_color(spell),
         affordable,
@@ -255,9 +317,19 @@ fn spell_card(spell: Spell, affordable: bool) -> Card {
 fn item_card(item: Item, affordable: bool) -> Card {
     Card {
         name: item.name(),
-        description: item.description(),
+        description: item.description().to_owned(),
         price: item.price(),
         color: Color::srgb(0.9, 0.9, 0.85),
+        affordable,
+    }
+}
+
+fn wand_card(wand: WandOffer, affordable: bool) -> Card {
+    Card {
+        name: wand.design.name,
+        description: wand.design.figures(),
+        price: wand.price,
+        color: Color::srgb(0.85, 0.7, 0.5),
         affordable,
     }
 }
@@ -337,7 +409,7 @@ fn drop_spell(
     drop: On<PointerDragDrop>,
     slots: Query<&Slot>,
     tiles: Query<&ChildOf, With<SpellTile>>,
-    mut wand: Single<&mut Wand>,
+    mut wands: Query<&mut Wand>,
     mut bag: ResMut<Bag>,
 ) {
     let from = tiles
@@ -345,7 +417,10 @@ fn drop_spell(
         .and_then(|tile| slots.get(tile.parent()));
     if let (Ok(&from), Ok(&to)) = (from, slots.get(drop.entity)) {
         let mut put = |slot, spell| match slot {
-            Slot::Wand(index) => wand.put(index, spell),
+            Slot::Wand(wand, index) => wands
+                .get_mut(wand)
+                .ok()
+                .and_then(|mut wand| wand.put(index, spell)),
             Slot::Bag(index) => bag.put(index, spell),
         };
         let moved = put(from, None);
@@ -362,12 +437,19 @@ fn buy_offer(
     mut shop: ResMut<Shop>,
     mut gold: ResMut<Gold>,
     mut bag: ResMut<Bag>,
-    player: Single<(&mut Health, &mut Stats), With<Player>>,
+    wands: Query<&Wand>,
+    player: Single<(Entity, &mut Health, &mut Stats), With<Player>>,
+    mut commands: Commands,
 ) {
-    let (mut health, mut stats) = player.into_inner();
+    let (player, mut health, mut stats) = player.into_inner();
     match offers.get(click.entity) {
         Ok(&Offer::Spell(place)) => shop.buy_spell(place, &mut gold, &mut bag),
         Ok(Offer::Item) => shop.buy_item(&mut gold, &mut health, &mut stats),
+        Ok(Offer::Wand) => {
+            if let Some(design) = shop.buy_wand(&mut gold, wands.iter().len()) {
+                commands.spawn((Wand::empty(design), ChildOf(player)));
+            }
+        }
         Err(_) => {}
     }
 }
@@ -392,7 +474,7 @@ mod tests {
             player::PlayerPlugin,
             shop::ShopPlugin,
             testing::{playing, run_frames},
-            wand::WandPlugin,
+            wand::{Design, WandPlugin},
             waves::WavesPlugin,
         },
         screens::Screen,
@@ -412,7 +494,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<NextState<Phase>>()
             .set(Phase::Break);
-        app.world_mut().spawn(WandRow);
+        app.world_mut().spawn(WandList);
         app.world_mut().spawn(BagRow);
         app.world_mut().spawn(ShopRow);
         app.world_mut().spawn((StatsReadout, Text::default()));
@@ -429,11 +511,45 @@ mod tests {
             .0
     }
 
+    fn wand(app: &mut App, place: usize) -> Entity {
+        let held = app
+            .world_mut()
+            .query_filtered::<&Children, With<Player>>()
+            .single(app.world())
+            .unwrap();
+        held.iter()
+            .filter(|child| app.world().get::<Wand>(*child).is_some())
+            .nth(place)
+            .unwrap()
+    }
+
+    fn held(app: &mut App) -> usize {
+        app.world_mut().query::<&Wand>().iter(app.world()).len()
+    }
+
+    fn rows_shown(app: &mut App) -> Vec<Vec<String>> {
+        let list = app
+            .world_mut()
+            .query_filtered::<&Children, With<WandList>>()
+            .single(app.world())
+            .unwrap();
+        list.iter()
+            .map(|row| {
+                let parts = app.world().get::<Children>(row).unwrap().iter();
+                parts
+                    .filter_map(|part| app.world().get::<Text>(part))
+                    .map(|text| text.0.clone())
+                    .collect()
+            })
+            .collect()
+    }
+
     fn shown(app: &mut App) -> Vec<Option<String>> {
         let count = wand_slots(app).len();
+        let wand = wand(app, 0);
         (0..count)
             .map(|index| {
-                let slot = entity_of(app, Slot::Wand(index));
+                let slot = entity_of(app, Slot::Wand(wand, index));
                 let tile = *app.world().get::<Children>(slot)?.first()?;
                 let label = *app.world().get::<Children>(tile)?.first()?;
                 Some(app.world().get::<Text>(label)?.0.clone())
@@ -442,12 +558,8 @@ mod tests {
     }
 
     fn wand_slots(app: &mut App) -> Vec<Option<Spell>> {
-        app.world_mut()
-            .query::<&Wand>()
-            .single(app.world())
-            .unwrap()
-            .slots()
-            .to_vec()
+        let wand = wand(app, 0);
+        app.world().get::<Wand>(wand).unwrap().slots().to_vec()
     }
 
     fn mouse() -> Pointer {
@@ -499,8 +611,8 @@ mod tests {
         run_frames(app, 1);
     }
 
-    fn item_card_shown(app: &mut App) -> (Vec<String>, Color) {
-        let card = card_of(app, Offer::Item);
+    fn card_shown(app: &mut App, offer: Offer) -> (Vec<String>, Color) {
+        let card = card_of(app, offer);
         let lines = app.world().get::<Children>(card).unwrap().iter();
         (
             lines
@@ -542,7 +654,8 @@ mod tests {
     #[test]
     fn dropping_a_spell_on_an_empty_slot_moves_it() {
         let mut app = at_the_workshop();
-        drag(&mut app, Slot::Wand(0), Slot::Wand(3));
+        let wand = wand(&mut app, 0);
+        drag(&mut app, Slot::Wand(wand, 0), Slot::Wand(wand, 3));
         assert_eq!(
             wand_slots(&mut app),
             [
@@ -559,7 +672,8 @@ mod tests {
     #[test]
     fn dropping_a_spell_on_another_swaps_them() {
         let mut app = at_the_workshop();
-        drag(&mut app, Slot::Wand(0), Slot::Wand(1));
+        let wand = wand(&mut app, 0);
+        drag(&mut app, Slot::Wand(wand, 0), Slot::Wand(wand, 1));
         assert_eq!(
             wand_slots(&mut app)[..2],
             [Some(Spell::Spark), Some(Spell::DoubleCast)]
@@ -569,23 +683,77 @@ mod tests {
     #[test]
     fn dropping_a_spell_back_on_its_own_slot_keeps_it() {
         let mut app = at_the_workshop();
+        let wand = wand(&mut app, 0);
         let before = wand_slots(&mut app);
-        drag(&mut app, Slot::Wand(0), Slot::Wand(0));
+        drag(&mut app, Slot::Wand(wand, 0), Slot::Wand(wand, 0));
         assert_eq!(wand_slots(&mut app), before);
     }
 
     #[test]
     fn a_clicked_offer_is_bought_and_can_be_dragged_into_the_wand() {
         let mut app = at_the_workshop();
+        let wand = wand(&mut app, 0);
         app.insert_resource(Gold(1000));
         let offered = app.world().resource::<Shop>().spells()[1];
         click(&mut app, Offer::Spell(1));
         assert_eq!(app.world().resource::<Bag>().places()[0], offered);
         assert!(app.world().resource::<Gold>().0 < 1000);
 
-        drag(&mut app, Slot::Bag(0), Slot::Wand(3));
+        drag(&mut app, Slot::Bag(0), Slot::Wand(wand, 3));
         assert_eq!(wand_slots(&mut app)[3], offered);
         assert_eq!(app.world().resource::<Bag>().places()[0], None);
+    }
+
+    #[test]
+    fn a_bought_wand_joins_empty_in_a_row_of_its_own_and_takes_spells_from_the_others() {
+        let mut app = at_the_workshop();
+        app.insert_resource(Shop::selling_wand(Design::QUICK, 25));
+        app.insert_resource(Gold(26));
+        click(&mut app, Offer::Wand);
+        assert_eq!(*app.world().resource::<Gold>(), Gold(1));
+        assert_eq!(card_shown(&mut app, Offer::Wand).0, ["Sold"]);
+        let rows = rows_shown(&mut app);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1], ["Quick wand", &Design::QUICK.figures()]);
+
+        let [first, second] = [0, 1].map(|place| wand(&mut app, place));
+        let slots = |app: &App| app.world().get::<Wand>(second).unwrap().slots().to_vec();
+        assert_eq!(slots(&app), [None, None, None]);
+        drag(&mut app, Slot::Wand(first, 1), Slot::Wand(second, 0));
+        assert_eq!(slots(&app), [Some(Spell::Spark), None, None]);
+        assert_eq!(wand_slots(&mut app)[1], None);
+
+        drag(&mut app, Slot::Wand(second, 0), Slot::Bag(2));
+        assert_eq!(slots(&app), [None, None, None]);
+        let bag = app.world().resource::<Bag>();
+        assert_eq!(bag.places()[2], Some(Spell::Spark));
+    }
+
+    #[test]
+    fn the_wand_card_shows_its_offer_and_greys_out_once_three_wands_are_held() {
+        let mut app = at_the_workshop();
+        app.insert_resource(Gold(1000));
+        let mut colors = Vec::new();
+        for _ in 0..3 {
+            app.insert_resource(Shop::selling_wand(Design::DEEP, 40));
+            run_frames(&mut app, 1);
+            let (lines, color) = card_shown(&mut app, Offer::Wand);
+            assert_eq!(
+                lines,
+                [
+                    "Deep wand",
+                    "7 slots\nCast delay 0.3 s\nRecharge 1.2 s\nMana 120, +40/s",
+                    "40 gold"
+                ]
+            );
+            colors.push(color);
+            click(&mut app, Offer::Wand);
+        }
+        assert_eq!(colors[0], colors[1]);
+        assert_ne!(colors[1], colors[2]);
+        assert_eq!(held(&mut app), 3);
+        assert_eq!(rows_shown(&mut app).len(), 3);
+        assert_eq!(*app.world().resource::<Gold>(), Gold(920));
     }
 
     #[test]
@@ -639,20 +807,20 @@ mod tests {
         app.insert_resource(Shop::selling(Item::Magnet));
         app.insert_resource(Gold(8));
         run_frames(&mut app, 1);
-        let (lines, affordable) = item_card_shown(&mut app);
+        let (lines, affordable) = card_shown(&mut app, Offer::Item);
         assert_eq!(
             lines,
             ["Magnet", "Picks up gold from 30 further away", "8 gold"]
         );
         app.insert_resource(Gold(7));
         run_frames(&mut app, 1);
-        let (still, short) = item_card_shown(&mut app);
+        let (still, short) = card_shown(&mut app, Offer::Item);
         assert_eq!(still, lines);
         assert_ne!(short, affordable);
 
         app.insert_resource(Gold(8));
         click(&mut app, Offer::Item);
-        assert_eq!(item_card_shown(&mut app).0, ["Sold"]);
+        assert_eq!(card_shown(&mut app, Offer::Item).0, ["Sold"]);
     }
 
     #[test]
