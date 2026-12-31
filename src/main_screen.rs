@@ -49,7 +49,8 @@ const HELP: [(&str, &str); 6] = [
         "Gold and the shop",
         "The dead drop gold. Walk over it before the wave ends, or it is lost. Between waves \
          your wounds close, and gold buys spells, wands and [[item|items]]. A bought spell \
-         lies in your [[bag]]: drag it into a wand, or it is never cast.",
+         lies in your [[bag]]: drag it into a wand, or it is never cast. Selling a spell \
+         gives back half its price in gold.",
     ),
     (
         "Escape",
@@ -111,7 +112,8 @@ const GLOSSARY: [(&str, &str, &str); 9] = [
     (
         "bag",
         "Bag",
-        "Holds the spells that are in no wand. When it is full, you cannot buy another spell.",
+        "Holds the spells that are in no wand. When it is full, you cannot buy another spell \
+         until you sell one or move one into a wand.",
     ),
 ];
 
