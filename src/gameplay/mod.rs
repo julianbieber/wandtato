@@ -13,6 +13,7 @@ mod gold;
 mod hud;
 mod items;
 mod light;
+mod looks;
 mod menus;
 mod player;
 mod projectile;
@@ -49,7 +50,11 @@ impl Plugin for GameplayPlugin {
             menus::MenusPlugin,
             workshop::WorkshopPlugin,
         ))
-        .add_plugins((debug_start::DebugStartPlugin, light::LightPlugin))
+        .add_plugins((
+            debug_start::DebugStartPlugin,
+            light::LightPlugin,
+            looks::LooksPlugin,
+        ))
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
     }
 }

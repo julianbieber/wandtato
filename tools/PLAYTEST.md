@@ -17,8 +17,8 @@ tools/play shot /tmp/after.png
 tools/play stop
 ```
 
-Open both pictures. The player is the light blue square: in the middle in the first,
-further right in the second.
+Open both pictures. The player is the hooded figure with the lantern: in the middle in
+the first, further right in the second.
 
 `start` can take minutes when other worktrees are building, so give it a timeout of
 ten. The game keeps running between commands, so each one can be its own call, and
