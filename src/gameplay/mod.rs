@@ -5,6 +5,7 @@ mod arena;
 mod bag;
 mod bolt;
 mod combat;
+mod debug_start;
 mod enemy;
 mod feedback;
 mod gold;
@@ -57,6 +58,7 @@ impl Plugin for GameplayPlugin {
             waves::WavesPlugin,
             workshop::WorkshopPlugin,
         ))
+        .add_plugins(debug_start::DebugStartPlugin)
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
     }
 }

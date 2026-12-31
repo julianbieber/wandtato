@@ -9,13 +9,14 @@ use super::{
     Phase, Step,
     arena::ARENA_SIZE,
     combat::Health,
+    debug_start::DebugStart,
     enemy::{Enemy, Kind, enemy_of_kind},
     hud::Hud,
     player::Player,
 };
 use crate::screens::Screen;
 
-const WAVES: u32 = 10;
+pub const WAVES: u32 = 10;
 const WAVE_LENGTH: Duration = Duration::from_secs(30);
 const SAFE_DISTANCE: f32 = 200.0;
 const FIRST_WAVE_WITH_RUNNERS: u32 = 3;
@@ -26,7 +27,8 @@ pub struct WavesPlugin;
 
 impl Plugin for WavesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(show_wave)
+        app.init_resource::<DebugStart>()
+            .add_observer(show_wave)
             .add_systems(OnEnter(Screen::Gameplay), start_first_wave)
             .add_systems(OnEnter(Phase::Break), restore_health)
             .add_systems(OnExit(Phase::Break), advance_wave)
@@ -82,8 +84,8 @@ fn difficulty(wave: u32) -> Difficulty {
 #[derive(Component)]
 struct WaveReadout;
 
-fn start_first_wave(mut commands: Commands) {
-    commands.insert_resource(Wave::new(1));
+fn start_first_wave(start: Res<DebugStart>, mut commands: Commands) {
+    commands.insert_resource(Wave::new(start.wave));
 }
 
 fn advance_wave(mut wave: ResMut<Wave>) {
