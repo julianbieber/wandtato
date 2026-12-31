@@ -48,7 +48,9 @@ light in its own colour, and an explosion lights up everything around it for a m
 Nothing may hit the player unseen, so the darkness is never complete. Numbers, HUD and
 menus stay bright.
 
-Bodies are plain coloured shapes for now.
+Creatures are seen from above. Each kind has a silhouette and glowing eyes of its own, so
+it can be told apart in the dark by its eyes alone. The player is a hooded figure with a
+lantern. Projectiles, bolts and gold are plain coloured shapes for now.
 
 ## Audio
 

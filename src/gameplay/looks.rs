@@ -160,11 +160,11 @@ fn look(kind: Kind) -> Look {
             layer: 0.0,
             stride: 13.0,
             sway: 0.1,
-            eye_color: LinearRgba::rgb(0.8, 1.6, 2.4),
+            eye_color: LinearRgba::rgb(0.9, 1.6, 3.0),
             eyes: &[EyePair {
                 ahead: 0.6,
-                apart: 0.48,
-                size: [9.0, 4.5],
+                apart: 0.64,
+                size: [10.0, 9.0],
             }],
         },
         Kind::Grunt => Look {
