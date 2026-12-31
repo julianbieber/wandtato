@@ -90,3 +90,31 @@ WANDTATO_WAVE=10 WANDTATO_GOLD=500 WANDTATO_IMMORTAL=1 tools/play start
   `WANDTATO_IMMORTAL=1`, click Play!, and `wait` until the countdown is over.
 - **The won screen:** the same with `WANDTATO_WAVE=10`.
 - **The death screen:** a late wave without `WANDTATO_IMMORTAL`, standing still.
+
+## Judging whether a run can be won
+
+`just autoplay` plays twenty whole runs without a window, in seconds, and prints how
+each went. Use it after changing a number of the game, and compare the tables from
+before and after.
+
+```bash
+just autoplay            # seeds 1 to 10
+just autoplay 7 42 1000  # these seeds
+```
+
+Two players take every seed:
+
+- **still** stands in the middle and buys nothing.
+- **mover** keeps away from enemies, goes for gold, and between waves buys what it can
+  afford and puts the spells into its wands.
+
+A row shows the wave the run reached and whether it was won, then `kills/gold
+collected/health lost` for each wave.
+
+- **The same seed gives the same row** until the game changes. The seed decides what the
+  shop offers and nothing else, so `still` does the same in every run.
+- **The mover plays sensibly, not well.** A run it wins can be won; one it loses may
+  still be winnable.
+- It counts game time in steady frames, 60 to the second, and ignores the `WANDTATO_`
+  variables.
+- To see a change on the screen you still need `tools/play`.

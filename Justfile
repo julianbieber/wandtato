@@ -72,6 +72,24 @@ all: fmt docs clippy bevy-lints test check-web
 play *args:
 	@'{{justfile_directory()}}/tools/play' "$@"
 
+# Play whole runs without a window and print how they went, for the given seeds or for ten: tools/PLAYTEST.md
+[positional-arguments]
+autoplay *seeds:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	target=$(cargo metadata --no-deps --format-version 1 |
+		sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+	mkdir -p "$target"
+	game=$(mktemp)
+	trap 'rm -f "$game"' EXIT
+	flock "$target/wandtato.lock" sh -euc '
+		touch src/main.rs
+		cargo build
+		strip --strip-debug -o "$2" "$1/debug/wandtato"
+	' build "$target" "$game"
+	chmod +x "$game"
+	"$game" autoplay "$@"
+
 # Clean
 clean:
 	@cargo clean

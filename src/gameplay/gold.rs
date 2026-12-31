@@ -37,7 +37,7 @@ impl Plugin for GoldPlugin {
 pub struct Gold(pub u32);
 
 #[derive(Component)]
-struct GoldPiece;
+pub struct GoldPiece;
 
 #[derive(Component)]
 struct GoldReadout;

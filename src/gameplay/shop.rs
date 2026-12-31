@@ -166,8 +166,30 @@ impl Shop {
     }
 }
 
-fn restock(time: Res<Time<Real>>, mut shop: ResMut<Shop>) {
-    *shop = draw_shelf(time.elapsed().as_nanos() as u64);
+/// Insert it before a run starts to have every shelf of the run follow from one number,
+/// rerolls included. Without it the offers differ from run to run.
+#[derive(Resource)]
+pub struct OfferSeed {
+    seed: u64,
+    shelves: u64,
+}
+
+impl OfferSeed {
+    pub fn new(seed: u64) -> Self {
+        Self { seed, shelves: 0 }
+    }
+
+    fn next_shelf(&mut self) -> u64 {
+        self.shelves += 1;
+        split_mix(split_mix(self.seed).wrapping_add(self.shelves))
+    }
+}
+
+fn restock(time: Res<Time<Real>>, fixed: Option<ResMut<OfferSeed>>, mut shop: ResMut<Shop>) {
+    *shop = draw_shelf(match fixed {
+        Some(mut fixed) => fixed.next_shelf(),
+        None => time.elapsed().as_nanos() as u64,
+    });
 }
 
 fn draw_shelf(seed: u64) -> Shop {
@@ -327,6 +349,45 @@ mod tests {
             other.reroll(&mut Gold(100));
             assert_eq!(one.offers(), other.offers());
         }
+    }
+
+    fn shelves_of_two_breaks(seed: u64) -> [Shop; 2] {
+        let mut app = playing(ShopPlugin);
+        app.insert_resource(OfferSeed::new(seed));
+        [(); 2].map(|()| {
+            for next in [Phase::Break, Phase::Fighting] {
+                app.world_mut().resource_mut::<NextState<Phase>>().set(next);
+                run_frames(&mut app, 1);
+            }
+            std::mem::take(&mut *app.world_mut().resource_mut::<Shop>())
+        })
+    }
+
+    #[test]
+    fn a_run_with_a_seed_has_the_same_shelves_every_time() {
+        for seed in 0..20 {
+            let [first, second] = shelves_of_two_breaks(seed);
+            let [first_again, second_again] = shelves_of_two_breaks(seed);
+            assert_eq!(first.offers(), first_again.offers());
+            assert_eq!(second.offers(), second_again.offers());
+        }
+    }
+
+    #[test]
+    fn the_shelves_of_a_run_with_a_seed_differ_by_break_and_by_seed() {
+        let shelves: Vec<_> = (0..20).flat_map(shelves_of_two_breaks).collect();
+        for (index, shelf) in shelves.iter().enumerate() {
+            assert!(
+                shelves[..index]
+                    .iter()
+                    .all(|other| other.seed != shelf.seed)
+            );
+        }
+        assert!(
+            shelves
+                .iter()
+                .any(|shelf| shelf.offers() != shelves[0].offers())
+        );
     }
 
     #[test]
