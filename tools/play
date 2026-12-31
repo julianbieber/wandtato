@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# Plays the game on a private display: starts this worktree's build where nobody
+# sees it, feeds it keys and the mouse, takes screenshots and stops it again.
+# tools/PLAYTEST.md is the guide.
+
+set -euo pipefail
+
+root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+state=/tmp/wandtato-play-$UID-$(printf %s "$root" | sha256sum | cut -c1-12)
+width=1280
+height=720
+drag_steps=4
+
+usage() {
+    cat <<'USAGE'
+usage: tools/play COMMAND
+
+  start                  build this worktree and start its game on a private display
+  stop                   stop that game and its display
+  click X Y              click the left mouse button
+  drag X1 Y1 X2 Y2       drag with the left mouse button from one point to another
+  move X Y               move the mouse, for hovering
+  hold KEY... SECONDS    hold keys together, then release them
+  press KEY...           press and release keys one after another
+  down KEY...            press keys and keep them down
+  up KEY...              release keys
+  wait SECONDS           let the game run
+  shot FILE.png          save a screenshot
+  log                    print what the game has logged
+
+Positions are pixels of a screenshot, 0 0 at the top left, 1279 719 at the bottom
+right. Keys are w a s d, Left Right Up Down, Escape, space, Return and other X key
+names. tools/PLAYTEST.md has a worked example.
+USAGE
+}
+
+die() {
+    echo "play: $*" >&2
+    exit 1
+}
+
+birth() {
+    local stat
+    stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+    stat=${stat##*) }
+    set -- $stat
+    [[ $1 != Z ]] && echo "${20}"
+}
+
+remember() {
+    echo "$2 $(birth "$2")" >"$state/$1.pid"
+}
+
+alive() {
+    local pid born
+    read -r pid born 2>/dev/null <"$state/$1.pid" || return 1
+    [[ $(birth "$pid") == "$born" ]]
+}
+
+end() {
+    local pid
+    alive "$1" || return 0
+    read -r pid _ <"$state/$1.pid"
+    kill "$pid" 2>/dev/null || true
+    for _ in {1..50}; do
+        alive "$1" || return 0
+        sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+}
+
+clear_away() {
+    end game
+    end display
+    rm -rf "$state"
+}
+
+build() {
+    local target
+    target=$(cd "$root" && cargo metadata --no-deps --format-version 1 |
+        sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+    [[ -n $target ]] || die "cargo did not say where it builds"
+    mkdir -p "$target"
+    echo "play: building $root (waits while another worktree builds)" >&2
+    (cd "$root" && flock "$target/wandtato.lock" sh -euc '
+        touch src/main.rs
+        cargo build
+        strip --strip-debug -o "$2" "$1/debug/wandtato"
+    ' build "$target" "$state/wandtato") || die "the build failed"
+}
+
+open_display() {
+    setsid Xvfb -displayfd 3 -screen 0 "${width}x${height}x24" -nolisten tcp \
+        3>"$state/number" >"$state/display.log" 2>&1 </dev/null &
+    remember display $!
+    for _ in {1..100}; do
+        [[ -s $state/number ]] && break
+        alive display || die "Xvfb did not start: $(cat "$state/display.log")"
+        sleep 0.1
+    done
+    [[ -s $state/number ]] || die "Xvfb did not open a display"
+    export DISPLAY=:$(<"$state/number")
+}
+
+open_game() {
+    local window
+    (
+        cd "$root"
+        unset WAYLAND_DISPLAY WAYLAND_SOCKET
+        export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+        export WINIT_X11_SCALE_FACTOR=1 BEVY_ASSET_ROOT=$root NO_COLOR=1
+        exec setsid "$state/wandtato" >"$state/game.log" 2>&1 </dev/null
+    ) &
+    remember game $!
+    for _ in {1..600}; do
+        alive game || die "the game exited: $(tail -n 20 "$state/game.log")"
+        window=$(xdotool search --onlyvisible --name . 2>/dev/null | head -n 1) || true
+        [[ -n $window ]] && break
+        sleep 0.1
+    done
+    [[ -n $window ]] || die "the game opened no window"
+    xdotool windowmove "$window" 0 0 windowsize "$window" "$width" "$height" \
+        windowfocus "$window"
+    for _ in {1..600}; do
+        alive game || die "the game exited: $(tail -n 20 "$state/game.log")"
+        (($(import -silent -window root png:- | identify -format %k png:-) > 2)) && break
+        sleep 0.1
+    done
+    settle
+}
+
+start() {
+    if [[ -d $state ]]; then
+        ! alive starter || die "another start is under way in this worktree"
+        ! alive game || die "already running; tools/play stop ends it"
+        clear_away
+    fi
+    mkdir -m 700 "$state" || die "another start is under way in this worktree"
+    trap clear_away EXIT
+    trap 'exit 1' INT TERM HUP
+    remember starter $$
+    build
+    open_display
+    open_game
+    rm "$state/starter.pid"
+    trap - EXIT
+    echo "play: running on display $DISPLAY"
+}
+
+attach() {
+    [[ -d $state ]] || die "no game is running; tools/play start starts one"
+    ! alive starter || die "the game is still starting"
+    alive game || die "the game has exited; tools/play log shows its last words"
+    export DISPLAY=:$(<"$state/number")
+}
+
+number() {
+    [[ $1 =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]] || die "not a number of seconds: $1"
+}
+
+position() {
+    [[ $1 =~ ^[0-9]{1,4}$ && $2 =~ ^[0-9]{1,4}$ ]] &&
+        ((10#$1 < width && 10#$2 < height)) || die "not on the screen: $1 $2"
+}
+
+drawn() {
+    local pid name bytes
+    read -r pid _ <"$state/game.pid"
+    while read -r name bytes; do
+        [[ $name != wchar: ]] || echo $((bytes / (width * height * 4)))
+    done <"/proc/$pid/io"
+}
+
+settle() {
+    local until
+    until=$(($(drawn) + 3))
+    for _ in {1..600}; do
+        (($(drawn) < until)) || return 0
+        sleep 0.02
+        alive game || die "the game has exited; tools/play log shows its last words"
+    done
+    die "the game has stopped drawing"
+}
+
+mouse() {
+    xdotool "$@"
+    settle
+}
+
+click() {
+    mouse mousemove "$1" "$2"
+    mouse mousedown 1
+    mouse mouseup 1
+}
+
+drag() {
+    local step
+    mouse mousemove "$1" "$2"
+    mouse mousedown 1
+    for ((step = 1; step <= drag_steps; step++)); do
+        mouse mousemove $(($1 + ($3 - $1) * step / drag_steps)) \
+            $(($2 + ($4 - $2) * step / drag_steps))
+    done
+    mouse mouseup 1
+}
+
+keys() {
+    local action=$1 key said
+    shift
+    for key; do
+        [[ $key =~ ^[A-Z]$ ]] && key=${key,}
+        said=$(xdotool "$action" "$key" 2>&1) || die "$said"
+        [[ -z $said ]] || die "$said"
+    done
+}
+
+hold() {
+    local seconds=${*: -1}
+    number "$seconds"
+    set -- "${@:1:$#-1}"
+    held=("$@")
+    trap 'keys keyup "${held[@]}" 2>/dev/null' EXIT
+    trap 'exit 1' INT TERM HUP
+    keys keydown "$@"
+    sleep "$seconds"
+    keys keyup "$@"
+    trap - EXIT
+    settle
+}
+
+press() {
+    local key
+    for key; do
+        keys keydown "$key"
+        settle
+        keys keyup "$key"
+        settle
+    done
+}
+
+takes() {
+    local least=$1 most=$2
+    shift 2
+    (($# >= least && $# <= most)) || {
+        usage >&2
+        exit 2
+    }
+}
+
+command=${1:-help}
+shift || true
+case $command in
+start)
+    takes 0 0 "$@"
+    start
+    ;;
+stop)
+    takes 0 0 "$@"
+    ! alive starter || die "the game is still starting"
+    clear_away
+    ;;
+click)
+    takes 2 2 "$@"
+    position "$1" "$2"
+    attach
+    click "$@"
+    ;;
+drag)
+    takes 4 4 "$@"
+    position "$1" "$2"
+    position "$3" "$4"
+    attach
+    drag "$@"
+    ;;
+move)
+    takes 2 2 "$@"
+    position "$1" "$2"
+    attach
+    mouse mousemove "$1" "$2"
+    ;;
+hold)
+    takes 2 99 "$@"
+    attach
+    hold "$@"
+    ;;
+press)
+    takes 1 99 "$@"
+    attach
+    press "$@"
+    ;;
+down | up)
+    takes 1 99 "$@"
+    attach
+    keys "key$command" "$@"
+    settle
+    ;;
+wait)
+    takes 1 1 "$@"
+    number "$1"
+    attach
+    sleep "$1"
+    ;;
+shot)
+    takes 1 1 "$@"
+    attach
+    import -silent -window root "$1"
+    ;;
+log)
+    takes 0 0 "$@"
+    [[ -f $state/game.log ]] || die "no game has been started"
+    cat "$state/game.log"
+    ;;
+help | -h | --help) usage ;;
+*)
+    usage >&2
+    exit 2
+    ;;
+esac
