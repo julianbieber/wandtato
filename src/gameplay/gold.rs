@@ -1,7 +1,5 @@
 //! What killed enemies leave behind, and how much of it the player holds.
 
-use std::f32::consts::{FRAC_PI_4, SQRT_2};
-
 use bevy::prelude::*;
 
 use super::{
@@ -48,14 +46,15 @@ fn drop_gold(killed: On<Killed>, enemies: Query<&Transform, With<Enemy>>, mut co
     }
 }
 
-fn gold_piece(position: Vec2) -> impl Bundle {
+/// A complete piece to spawn at `position`, lasting until it is picked up or the fight
+/// ends.
+pub fn gold_piece(position: Vec2) -> impl Bundle {
     (
         DespawnOnExit(Phase::Fighting),
         GoldPiece,
         Radius(RADIUS),
-        Sprite::from_color(Color::srgb(0.85, 0.55, 0.1), Vec2::splat(RADIUS * SQRT_2)),
-        Transform::from_translation(position.extend(BELOW_BODIES))
-            .with_rotation(Quat::from_rotation_z(FRAC_PI_4)),
+        Sprite::from_color(Color::srgb(0.85, 0.55, 0.1), Vec2::splat(2.0 * RADIUS)),
+        Transform::from_translation(position.extend(BELOW_BODIES)),
     )
 }
 
