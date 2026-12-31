@@ -16,14 +16,15 @@ use bevy::{
     sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPipeline, Material2dPlugin},
 };
 
-use super::{bolt::Bolt, player::Player};
+use super::{Pause, bolt::Bolt, player::Player};
 use crate::screens::Screen;
 
 const DARKNESS_Z: f32 = 1.5;
 const DARKNESS_SIZE: f32 = 20_000.0;
 const MAX_LIGHTS: usize = 128;
 
-const LANTERN: Light = Light {
+/// What the player carries while unharmed.
+pub const LANTERN: Light = Light {
     color: LinearRgba::rgb(1.6, 0.72, 0.1),
     radius: 380.0,
     flicker: 0.25,
@@ -37,9 +38,26 @@ pub struct LightPlugin;
 impl Plugin for LightPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "light.wesl");
-        app.add_plugins((lit_material::<Darkness>, hand_out_lights))
+        app.add_plugins((lit_material::<Darkness>, hand_out_lights, keep_glow_time))
             .add_systems(OnEnter(Screen::Gameplay), spawn_darkness);
     }
+}
+
+/// The time by which lights flicker and fog drifts. Stands still while the fight is
+/// paused.
+#[derive(Resource, Clone, Copy, Default)]
+pub struct GlowTime {
+    pub seconds: f32,
+}
+
+/// Makes [`GlowTime`] available and lets it pass.
+pub fn keep_glow_time(app: &mut App) {
+    app.init_resource::<GlowTime>()
+        .add_systems(Update, pass_time.run_if(not(in_state(Pause::Paused))));
+}
+
+fn pass_time(time: Res<Time>, mut glow: ResMut<GlowTime>) {
+    glow.seconds += time.delta_secs();
 }
 
 /// A material whose shader reads the lights of the arena. Its shader finds them in
@@ -123,6 +141,7 @@ impl LitMaterial for Darkness {
 #[derive(ShaderType, Clone)]
 pub struct Lights {
     count: UVec4,
+    seconds: Vec4,
     sources: [Source; MAX_LIGHTS],
 }
 
@@ -191,7 +210,7 @@ fn spawn_darkness(
 }
 
 fn shine<M: LitMaterial>(
-    time: Res<Time>,
+    time: Res<GlowTime>,
     lights: Query<(&GlobalTransform, &Light)>,
     lit: Single<&MeshMaterial2d<M>>,
     mut materials: ResMut<Assets<M>>,
@@ -201,7 +220,7 @@ fn shine<M: LitMaterial>(
             lights
                 .iter()
                 .map(|(at, light)| (at.translation().truncate(), *light)),
-            time.elapsed_secs(),
+            time.seconds,
         );
     }
 }
@@ -221,6 +240,7 @@ fn gather(lights: impl IntoIterator<Item = (Vec2, Light)>, seconds: f32) -> Ligh
     }
     Lights {
         count: UVec4::new(lights.len() as u32, 0, 0, 0),
+        seconds: Vec4::splat(seconds),
         sources,
     }
 }
@@ -236,7 +256,7 @@ mod tests {
     use crate::gameplay::{
         bolt::bolt,
         player::PlayerPlugin,
-        testing::{playing, run_frames},
+        testing::{FRAME, playing, run_frames},
     };
 
     const STEADY: Light = Light {
@@ -290,6 +310,26 @@ mod tests {
         let brightest = seen.iter().copied().fold(f32::MIN, f32::max);
         assert!((0.8..0.85).contains(&darkest), "{darkest}");
         assert!((0.95..=1.0).contains(&brightest), "{brightest}");
+    }
+
+    #[test]
+    fn lights_and_fog_stand_still_while_paused() {
+        let mut app = playing(keep_glow_time);
+        let seconds = |app: &App| app.world().resource::<GlowTime>().seconds;
+        let set_pause = |app: &mut App, pause| {
+            app.world_mut()
+                .resource_mut::<NextState<Pause>>()
+                .set(pause);
+        };
+        run_frames(&mut app, 3);
+        let before = seconds(&app);
+        assert!(before > 0.0);
+        set_pause(&mut app, Pause::Paused);
+        run_frames(&mut app, 5);
+        assert_eq!(seconds(&app), before);
+        set_pause(&mut app, Pause::Running);
+        run_frames(&mut app, 1);
+        assert!((seconds(&app) - before - FRAME).abs() < 0.001);
     }
 
     #[test]

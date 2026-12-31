@@ -7,6 +7,7 @@ mod bag;
 mod bolt;
 mod combat;
 mod debug_start;
+mod dread;
 mod enemy;
 mod feedback;
 mod gold;
@@ -49,7 +50,11 @@ impl Plugin for GameplayPlugin {
             menus::MenusPlugin,
             workshop::WorkshopPlugin,
         ))
-        .add_plugins((debug_start::DebugStartPlugin, light::LightPlugin))
+        .add_plugins((
+            debug_start::DebugStartPlugin,
+            light::LightPlugin,
+            dread::DreadPlugin,
+        ))
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
     }
 }
