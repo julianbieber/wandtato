@@ -16,6 +16,8 @@ mod wand;
 mod waves;
 mod workshop;
 
+use std::time::Duration;
+
 use bevy::prelude::*;
 
 use crate::{
@@ -23,13 +25,18 @@ use crate::{
     screens::Screen,
 };
 
+const LONGEST_FRAME: Duration = Duration::from_millis(33);
+
 /// Runs the game while `Screen::Gameplay` is active. Needs the screen state, and
 /// `EscapePlugin` for Escape to pause or leave.
+///
+/// Slows down the app's virtual time when the frame rate falls below 30 per second.
 pub struct GameplayPlugin;
 
 impl Plugin for GameplayPlugin {
     fn build(&self, app: &mut App) {
         add_run_flow(app);
+        limit_frame_length(app);
         app.add_plugins((
             arena::ArenaPlugin,
             bag::BagPlugin,
@@ -93,6 +100,12 @@ fn add_run_flow(app: &mut App) {
         );
 }
 
+fn limit_frame_length(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<Time<Virtual>>()
+        .set_max_delta(LONGEST_FRAME);
+}
+
 fn listen_for_escape(mut commands: Commands) {
     commands
         .spawn((DespawnOnExit(Screen::Gameplay), EscapeLayer))
@@ -116,8 +129,6 @@ fn pause_or_leave(
 
 #[cfg(test)]
 mod testing {
-    use std::time::Duration;
-
     use bevy::{app::Plugins, state::app::StatesPlugin, time::TimeUpdateStrategy};
 
     use super::*;
@@ -199,5 +210,32 @@ mod tests {
         app.update();
         assert_eq!(*app.world().resource::<State<Screen>>(), Screen::Gameplay);
         assert_eq!(*app.world().resource::<State<Phase>>(), Phase::Break);
+    }
+
+    #[test]
+    fn a_spark_hits_an_enemy_in_its_way_at_a_low_frame_rate() {
+        for distance in 40..140 {
+            let mut app = playing((
+                combat::CombatPlugin,
+                projectile::ProjectilePlugin,
+                limit_frame_length,
+            ));
+            let still = enemy::Enemy {
+                speed: 0.0,
+                damage: 0.0,
+            };
+            let at = Vec2::new(distance as f32, 0.0);
+            let target = app.world_mut().spawn(enemy::enemy(still, 100.0, at)).id();
+            let cast = spell::next_cast(&[Some(spell::Spell::Spark)], 0).unwrap();
+            projectile::release(
+                cast.shots,
+                Vec2::ZERO,
+                Vec2::X,
+                &mut app.world_mut().commands(),
+            );
+            run_frames(&mut app, 12);
+            let health = app.world().get::<combat::Health>(target).unwrap();
+            assert!(health.current < health.max, "missed at {distance}");
+        }
     }
 }
