@@ -2,7 +2,12 @@
 
 use bevy::prelude::*;
 
-use crate::screens::Screen;
+use crate::{
+    screens::Screen,
+    theme::{BONE, OLD_GOLD},
+};
+
+const SIZE: f32 = 22.0;
 
 /// Puts the readouts on the screen for as long as a run lasts, without text: what
 /// each one says is up to the module that knows it.
@@ -36,8 +41,16 @@ fn spawn_hud(mut commands: Commands) {
             column_gap: px(32),
             ..default()
         },
-        children![WaveReadout, HealthReadout, GoldReadout],
+        children![
+            (WaveReadout, inked(BONE)),
+            (HealthReadout, inked(BONE)),
+            (GoldReadout, inked(OLD_GOLD)),
+        ],
     ));
+}
+
+fn inked(color: Color) -> impl Bundle {
+    (TextFont::from_font_size(SIZE), TextColor(color))
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 //! The screens outside gameplay: the main menu, and the help page with its glossary.
 
 use bevy::{
+    asset::embedded_asset,
     camera::ScalingMode,
     feathers::{
-        controls::FeathersButton,
         theme::{ThemeBackgroundColor, ThemedText},
         tokens,
     },
@@ -15,11 +15,16 @@ use bevy::{
 use crate::{
     escape::{self, EscapeLayer, EscapePressed, EscapePriority},
     screens::Screen,
+    theme::{ASH, NIGHT, button, heading},
     tooltip::{RegisterTooltip, Tooltip, TooltipContent, render_content},
 };
 
 const NAME: &str = "Wandtato";
 const CAN_QUIT: bool = cfg!(not(target_family = "wasm"));
+
+const GROUND: &str = "embedded://wandtato/main_screen/ground.png";
+const GROUND_SHAPE: f32 = 16.0 / 9.0;
+const FLICKER: f32 = 0.22;
 
 const HELP: [(&str, &str); 6] = [
     (
@@ -124,6 +129,7 @@ pub struct MainScreenPlugin;
 
 impl Plugin for MainScreenPlugin {
     fn build(&self, app: &mut App) {
+        embedded_asset!(app, "main_screen/ground.png");
         for (key, title, text) in GLOSSARY {
             app.register_tooltip(key, TooltipContent::new(text).with_title(title));
         }
@@ -134,6 +140,7 @@ impl Plugin for MainScreenPlugin {
         app.add_systems(Startup, setup_camera);
         app.add_systems(OnEnter(Screen::Main), setup_ui);
         app.add_systems(OnEnter(Screen::Help), setup_help);
+        app.add_systems(Update, flicker);
     }
 }
 
@@ -164,22 +171,20 @@ fn main_root(can_quit: bool) -> impl Scene {
             width: percent(100),
             height: percent(100),
             row_gap: px(10),
+            overflow: Overflow::clip(),
         }
-        ThemeBackgroundColor(tokens::WINDOW_BG)
+        BackgroundColor({NIGHT})
         Children[
-            Text({NAME})
-            TextFont { font_size: FontSize::Px(48.0) }
+            @lit_ground()
+            --
+            @heading(NAME, 48.0)
             Node { align_self: AlignSelf::Center }
             --
-            @FeathersButton{
-                @caption: bsn! {Text("Play!") ThemedText}
-            }
+            @button(bsn_list! { Text("Play!") ThemedText })
             on(go_to_play)
             AutoFocus
             --
-            @FeathersButton{
-                @caption: bsn! {Text("Help") ThemedText}
-            }
+            @button(bsn_list! { Text("Help") ThemedText })
             on(go_to_help)
             Tooltip::Key("help")
             AutoFocus
@@ -189,11 +194,37 @@ fn main_root(can_quit: bool) -> impl Scene {
     }
 }
 
+#[derive(Component, Default, Clone)]
+struct LitGround;
+
+fn lit_ground() -> impl Scene {
+    bsn! {
+        LitGround
+        Node {
+            position_type: PositionType::Absolute,
+            top: percent(50),
+            width: percent(100),
+            aspect_ratio: {Some(GROUND_SHAPE)},
+        }
+        UiTransform { translation: Val2::percent(0.0, -50.0) }
+        ImageNode { image: GROUND }
+    }
+}
+
+fn flicker(time: Res<Time>, mut ground: Query<&mut ImageNode, With<LitGround>>) {
+    for mut image in &mut ground {
+        image.color = LinearRgba::gray(brightness(time.elapsed_secs())).into();
+    }
+}
+
+fn brightness(seconds: f32) -> f32 {
+    let wave = (seconds * 7.3).sin() + (seconds * 12.7).sin() + (seconds * 23.9).sin();
+    1.0 - FLICKER * (0.5 + wave / 6.0)
+}
+
 fn quit_button() -> impl Scene {
     bsn! {
-        @FeathersButton{
-            @caption: bsn! {Text("Quit") ThemedText}
-        }
+        @button(bsn_list! { Text("Quit") ThemedText })
         on(quit)
         AutoFocus
     }
@@ -229,7 +260,8 @@ fn setup_help(mut commands: Commands) {
         .id();
     commands.spawn((
         Text::new("Click a highlighted word to learn what it means. Escape closes it again."),
-        TextFont::from_font_size(14.0),
+        TextFont::from_font_size(17.0),
+        TextColor(ASH),
         ChildOf(root),
     ));
     let sections = commands
@@ -287,6 +319,7 @@ mod tests {
             MainScreenPlugin,
         ))
         .init_asset::<Font>()
+        .init_asset::<Image>()
         .insert_state(screen);
         app.update();
         app
@@ -297,6 +330,30 @@ mod tests {
         let mut app = showing(Screen::Main);
         let mut texts = app.world_mut().query::<&Text>();
         assert!(texts.iter(app.world()).any(|text| text.0 == NAME));
+    }
+
+    #[test]
+    fn the_light_behind_the_menu_flickers_but_never_goes_out() {
+        let seen: Vec<f32> = (0..600)
+            .map(|frame| brightness(frame as f32 / 60.0))
+            .collect();
+        let darkest = seen.iter().copied().fold(f32::MAX, f32::min);
+        let brightest = seen.iter().copied().fold(f32::MIN, f32::max);
+        assert!((0.75..0.85).contains(&darkest), "{darkest}");
+        assert!((0.95..=1.0).contains(&brightest), "{brightest}");
+    }
+
+    #[test]
+    fn the_main_menu_lies_over_a_lit_piece_of_ground() {
+        let mut app = showing(Screen::Main);
+        app.update();
+        let mut grounds = app
+            .world_mut()
+            .query_filtered::<(&ImageNode, &ChildOf), With<LitGround>>();
+        let (image, menu) = grounds.single(app.world()).unwrap();
+        assert!(image.color.to_linear().red < 1.0);
+        let first = app.world().get::<Children>(menu.parent()).unwrap()[0];
+        assert!(app.world().get::<LitGround>(first).is_some());
     }
 
     fn texts_of_a_menu(can_quit: bool) -> Vec<String> {

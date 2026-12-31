@@ -2,8 +2,7 @@
 
 use bevy::{
     feathers::{
-        controls::FeathersButton,
-        theme::{ThemeBackgroundColor, ThemedText},
+        theme::{ThemeBackgroundColor, ThemeBorderColor, ThemedText},
         tokens,
     },
     prelude::*,
@@ -11,7 +10,13 @@ use bevy::{
 };
 
 use super::{Pause, Phase};
-use crate::screens::Screen;
+use crate::{
+    screens::Screen,
+    theme::{button, heading},
+};
+
+/// How high the title of a panel is, in pixels.
+pub const TITLE_SIZE: f32 = 24.0;
 
 pub struct MenusPlugin;
 
@@ -28,12 +33,12 @@ fn show_pause(mut commands: Commands) {
         DespawnOnExit<Pause>(Pause::Paused)
         @panel(30.0)
         Children [
-            Text("Paused")
+            @heading("Paused", TITLE_SIZE)
             --
-            @FeathersButton { @caption: bsn! { Text("Resume") ThemedText } }
+            @button(bsn_list! { Text("Resume") ThemedText })
             on(resume)
             --
-            @FeathersButton { @caption: bsn! { Text("Leave run") ThemedText } }
+            @button(bsn_list! { Text("Leave run") ThemedText })
             on(leave)
         ]
     });
@@ -52,12 +57,12 @@ fn run_over(phase: Phase, title: &'static str) -> impl Scene {
         DespawnOnExit<Phase>({phase})
         @panel(30.0)
         Children [
-            Text({title})
+            @heading(title, TITLE_SIZE)
             --
-            @FeathersButton { @caption: bsn! { Text("Try again") ThemedText } }
+            @button(bsn_list! { Text("Try again") ThemedText })
             on(restart)
             --
-            @FeathersButton { @caption: bsn! { Text("Main menu") ThemedText } }
+            @button(bsn_list! { Text("Main menu") ThemedText })
             on(leave)
         ]
     }
@@ -71,12 +76,14 @@ pub fn panel(width: f32) -> impl Scene {
             left: percent((100.0 - width) / 2.0),
             top: percent(50),
             width: percent(width),
-            padding: UiRect::all(px(24)),
+            padding: UiRect::all(px(23)),
+            border: UiRect::all(px(1)),
             flex_direction: FlexDirection::Column,
             row_gap: px(12),
         }
         UiTransform { translation: Val2::percent(0.0, -50.0) }
         ThemeBackgroundColor(tokens::WINDOW_BG)
+        ThemeBorderColor(tokens::DIALOG_BORDER)
     }
 }
 
