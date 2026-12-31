@@ -3,10 +3,27 @@
 use bevy::{prelude::*, time::Real};
 
 use super::{
-    Phase, bag::Bag, combat::Health, gold::Gold, items::Item, player::Stats, spell::Spell,
+    Phase,
+    bag::Bag,
+    combat::Health,
+    gold::Gold,
+    items::Item,
+    player::Stats,
+    spell::Spell,
+    wand::{Design, MOST_WANDS},
 };
 
 const SPELLS: usize = 3;
+const WANDS: [WandOffer; 2] = [
+    WandOffer {
+        design: Design::QUICK,
+        price: 25,
+    },
+    WandOffer {
+        design: Design::DEEP,
+        price: 40,
+    },
+];
 
 pub struct ShopPlugin;
 
@@ -17,11 +34,19 @@ impl Plugin for ShopPlugin {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct WandOffer {
+    pub design: Design,
+    /// In gold.
+    pub price: u32,
+}
+
 /// The offers on the shelf, all replaced after every wave.
 #[derive(Resource, Default)]
 pub struct Shop {
     spells: [Option<Spell>; SPELLS],
     item: Option<Item>,
+    wand: Option<WandOffer>,
 }
 
 impl Shop {
@@ -35,6 +60,11 @@ impl Shop {
         self.item
     }
 
+    /// The wand, or `None` once it is sold.
+    pub fn wand(&self) -> Option<WandOffer> {
+        self.wand
+    }
+
     /// Whether [`Self::buy_spell`] would go through.
     pub fn can_buy_spell(&self, place: usize, gold: Gold, bag: &Bag) -> bool {
         self.spells[place].is_some_and(|spell| gold.0 >= spell.price())
@@ -44,6 +74,11 @@ impl Shop {
     /// Whether [`Self::buy_item`] would go through.
     pub fn can_buy_item(&self, gold: Gold) -> bool {
         self.item.is_some_and(|item| gold.0 >= item.price())
+    }
+
+    /// Whether [`Self::buy_wand`] would go through for a player who holds `held` wands.
+    pub fn can_buy_wand(&self, gold: Gold, held: usize) -> bool {
+        held < MOST_WANDS && self.wand.is_some_and(|wand| gold.0 >= wand.price)
     }
 
     /// Pays for a spell and puts it in the bag. Changes nothing if the spell is sold,
@@ -70,6 +105,26 @@ impl Shop {
         }
     }
 
+    /// Pays for the wand and returns its design, for the caller to hand the wand over.
+    /// Changes nothing and returns `None` if the wand is sold, the gold is short or
+    /// `held` wands are already the most a player may hold.
+    pub fn buy_wand(&mut self, gold: &mut Gold, held: usize) -> Option<Design> {
+        if !self.can_buy_wand(*gold, held) {
+            return None;
+        }
+        let wand = self.wand.take()?;
+        gold.0 -= wand.price;
+        Some(wand.design)
+    }
+
+    #[cfg(test)]
+    pub fn selling_wand(design: Design, price: u32) -> Self {
+        Self {
+            wand: Some(WandOffer { design, price }),
+            ..default()
+        }
+    }
+
     #[cfg(test)]
     pub fn selling(item: Item) -> Self {
         Self {
@@ -87,6 +142,7 @@ fn draw_shelf(seed: u64) -> Shop {
     Shop {
         spells: std::array::from_fn(|place| Some(draw(&Spell::ALL, seed, place))),
         item: Some(draw(&Item::ALL, seed, SPELLS)),
+        wand: Some(draw(&WANDS, seed, SPELLS + 1)),
     }
 }
 
@@ -111,6 +167,7 @@ mod tests {
         Shop {
             spells: [Some(Spell::Spark), Some(Spell::DoubleCast), None],
             item: Some(Item::Heart),
+            wand: Some(WANDS[0]),
         }
     }
 
@@ -173,6 +230,36 @@ mod tests {
     }
 
     #[test]
+    fn a_wand_is_sold_once_for_its_price() {
+        let mut shop = shelf();
+        let mut gold = Gold(2 * WANDS[0].price);
+        assert_eq!(shop.buy_wand(&mut gold, 1), Some(Design::QUICK));
+        assert_eq!(shop.buy_wand(&mut gold, 2), None);
+        assert_eq!(gold, Gold(WANDS[0].price));
+        assert_eq!(shop.wand(), None);
+        assert_eq!(shop.spells(), shelf().spells());
+    }
+
+    #[test]
+    fn too_little_gold_or_three_wands_held_buys_no_wand() {
+        for (gold, held) in [(WANDS[0].price - 1, 1), (1000, 3)] {
+            let (mut shop, mut purse) = (shelf(), Gold(gold));
+            assert_eq!(shop.buy_wand(&mut purse, held), None);
+            assert_eq!(purse, Gold(gold));
+            assert_eq!(shop.wand(), Some(WANDS[0]));
+        }
+    }
+
+    #[test]
+    fn every_wand_is_offered_sooner_or_later() {
+        for coarseness in [1, 100_000] {
+            for wand in WANDS {
+                assert!((0..200).any(|i| draw_shelf(i * coarseness).wand == Some(wand)));
+            }
+        }
+    }
+
+    #[test]
     fn every_spell_is_offered_sooner_or_later_in_every_place() {
         for coarseness in [1, 100_000] {
             let draws: Vec<_> = (0..200).map(|i| draw_shelf(i * coarseness)).collect();
@@ -205,6 +292,7 @@ mod tests {
             let shop = app.world().resource::<Shop>();
             assert!(shop.spells().iter().all(Option::is_some));
             assert!(shop.item().is_some());
+            assert!(shop.wand().is_some());
             app.world_mut()
                 .resource_mut::<NextState<Phase>>()
                 .set(Phase::Fighting);

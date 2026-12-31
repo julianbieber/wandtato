@@ -13,6 +13,9 @@ use super::{
     spell::{Cast, Spell, next_cast},
 };
 
+/// The most wands the player may hold.
+pub const MOST_WANDS: usize = 3;
+
 pub struct WandPlugin;
 
 impl Plugin for WandPlugin {
@@ -22,36 +25,90 @@ impl Plugin for WandPlugin {
     }
 }
 
-/// A wand, held by being a child of the player.
-#[derive(Component)]
-pub struct Wand {
-    slots: Vec<Option<Spell>>,
+/// What tells one wand from another apart from the spells in it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Design {
+    pub name: &'static str,
+    slots: usize,
     cast_delay: Duration,
     recharge: Duration,
     max_mana: f32,
     mana_per_second: f32,
+}
+
+impl Design {
+    const STARTING: Self = Self {
+        name: "Starting wand",
+        slots: 4,
+        cast_delay: Duration::from_millis(200),
+        recharge: Duration::from_millis(800),
+        max_mana: 50.0,
+        mana_per_second: 20.0,
+    };
+
+    pub const QUICK: Self = Self {
+        name: "Quick wand",
+        slots: 3,
+        cast_delay: Duration::from_millis(100),
+        recharge: Duration::from_millis(400),
+        max_mana: 30.0,
+        mana_per_second: 20.0,
+    };
+
+    pub const DEEP: Self = Self {
+        name: "Deep wand",
+        slots: 7,
+        cast_delay: Duration::from_millis(300),
+        recharge: Duration::from_millis(1200),
+        max_mana: 120.0,
+        mana_per_second: 40.0,
+    };
+
+    /// Everything but the name, one figure to a line, for the player.
+    pub fn figures(&self) -> String {
+        format!(
+            "{} slots\nCast delay {:.1} s\nRecharge {:.1} s\nMana {:.0}, +{:.0}/s",
+            self.slots,
+            self.cast_delay.as_secs_f32(),
+            self.recharge.as_secs_f32(),
+            self.max_mana,
+            self.mana_per_second,
+        )
+    }
+}
+
+/// A wand, held by being a child of the player.
+#[derive(Component)]
+pub struct Wand {
+    design: Design,
+    slots: Vec<Option<Spell>>,
     mana: f32,
     next_slot: usize,
     pause: Duration,
 }
 
 impl Wand {
-    fn starting() -> Self {
+    /// A wand without spells, with full mana and ready to cast.
+    pub fn empty(design: Design) -> Self {
         Self {
-            slots: vec![
-                Some(Spell::DoubleCast),
-                Some(Spell::Spark),
-                Some(Spell::Spark),
-                None,
-            ],
-            cast_delay: Duration::from_millis(200),
-            recharge: Duration::from_millis(800),
-            max_mana: 50.0,
-            mana_per_second: 20.0,
-            mana: 50.0,
+            design,
+            slots: vec![None; design.slots],
+            mana: design.max_mana,
             next_slot: 0,
             pause: Duration::ZERO,
         }
+    }
+
+    fn starting() -> Self {
+        let mut wand = Self::empty(Design::STARTING);
+        wand.put(0, Some(Spell::DoubleCast));
+        wand.put(1, Some(Spell::Spark));
+        wand.put(2, Some(Spell::Spark));
+        wand
+    }
+
+    pub fn design(&self) -> &Design {
+        &self.design
     }
 
     /// The slots in casting order.
@@ -68,7 +125,8 @@ impl Wand {
 
     fn pass_time(&mut self, delta: Duration) {
         self.pause = self.pause.saturating_sub(delta);
-        self.mana = (self.mana + self.mana_per_second * delta.as_secs_f32()).min(self.max_mana);
+        let refilled = self.mana + self.design.mana_per_second * delta.as_secs_f32();
+        self.mana = refilled.min(self.design.max_mana);
     }
 
     fn try_cast(&mut self) -> Option<Cast> {
@@ -76,13 +134,13 @@ impl Wand {
             return None;
         }
         let cast = next_cast(&self.slots, self.next_slot)?;
-        if self.mana < cast.mana_cost.min(self.max_mana) {
+        if self.mana < cast.mana_cost.min(self.design.max_mana) {
             return None;
         }
         self.mana = (self.mana - cast.mana_cost).max(0.0);
         self.pause = match cast.next {
-            Some(_) => self.cast_delay,
-            None => self.recharge,
+            Some(_) => self.design.cast_delay,
+            None => self.design.recharge,
         };
         self.next_slot = cast.next.unwrap_or(0);
         Some(cast)
@@ -125,12 +183,15 @@ fn nearest(from: Vec2, targets: impl Iterator<Item = Vec2>) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gameplay::{
-        combat::{CombatPlugin, Health},
-        enemy::enemy,
-        player::PlayerPlugin,
-        projectile::{Projectile, ProjectilePlugin},
-        testing::{count, playing, run_frames},
+    use crate::{
+        gameplay::{
+            combat::{CombatPlugin, Health},
+            enemy::enemy,
+            player::PlayerPlugin,
+            projectile::{Projectile, ProjectilePlugin},
+            testing::{count, playing, run_frames},
+        },
+        screens::Screen,
     };
 
     const STILL: Enemy = Enemy {
@@ -146,15 +207,18 @@ mod tests {
     }
 
     fn wand(slots: &[Option<Spell>], mana: f32, max_mana: f32) -> Wand {
-        Wand {
-            slots: slots.to_vec(),
+        let design = Design {
+            name: "Test wand",
+            slots: slots.len(),
             cast_delay: Duration::from_millis(100),
             recharge: Duration::from_millis(300),
             max_mana,
             mana_per_second: 10.0,
+        };
+        Wand {
+            slots: slots.to_vec(),
             mana,
-            next_slot: 0,
-            pause: Duration::ZERO,
+            ..Wand::empty(design)
         }
     }
 
@@ -250,6 +314,52 @@ mod tests {
         assert_eq!(count::<Projectile>(&mut app), 2);
         run_frames(&mut app, 1);
         assert_eq!(count::<Projectile>(&mut app), 4);
+    }
+
+    #[test]
+    fn two_wands_fire_at_their_own_pace_from_their_own_mana() {
+        let mut app = playing((PlayerPlugin, WandPlugin));
+        hold(&mut app, wand(&[Some(Spell::Spark)], 5.0, 5.0));
+        let player = app
+            .world_mut()
+            .query_filtered::<Entity, With<Player>>()
+            .single(app.world())
+            .unwrap();
+        let mut quick = Wand::empty(Design::QUICK);
+        quick.put(0, Some(Spell::Spark));
+        app.world_mut().spawn((quick, ChildOf(player)));
+        app.world_mut()
+            .spawn(enemy(STILL, 10.0, Vec2::new(0.0, 200.0)));
+        let shots: Vec<usize> = (0..9)
+            .map(|_| {
+                run_frames(&mut app, 1);
+                count::<Projectile>(&mut app)
+            })
+            .collect();
+        assert_eq!(shots, [2, 2, 2, 2, 3, 4, 4, 4, 5]);
+    }
+
+    #[test]
+    fn a_new_run_starts_with_the_starting_wand_only() {
+        let mut app = playing((PlayerPlugin, WandPlugin));
+        let player = app
+            .world_mut()
+            .query_filtered::<Entity, With<Player>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .spawn((Wand::empty(Design::DEEP), ChildOf(player)));
+        app.world_mut()
+            .resource_mut::<NextState<Screen>>()
+            .set(Screen::Gameplay);
+        run_frames(&mut app, 1);
+        let held: Vec<Design> = app
+            .world_mut()
+            .query::<&Wand>()
+            .iter(app.world())
+            .map(|wand| *wand.design())
+            .collect();
+        assert_eq!(held, [Design::STARTING]);
     }
 
     #[test]
