@@ -17,6 +17,7 @@ mod looks;
 mod menus;
 mod player;
 mod projectile;
+mod remains;
 mod shop;
 mod spell;
 mod wand;
@@ -54,6 +55,7 @@ impl Plugin for GameplayPlugin {
             debug_start::DebugStartPlugin,
             light::LightPlugin,
             looks::LooksPlugin,
+            remains::RemainsPlugin,
         ))
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
     }
