@@ -64,6 +64,13 @@ check-web:
 	  --profile ci \
 	  --target {{WASM_TARGET}}
 
+# Build the web page of the game into bevy_web/web-release/wandtato in the target directory (needs bevy, and wasm-bindgen in the version Cargo.lock names)
+build-web:
+	@env \
+	RUSTFLAGS="{{RUSTFLAGS_BASE}} --cfg getrandom_backend=\"wasm_js\"" \
+	RUSTDOCFLAGS="{{RUSTDOCFLAGS_BASE}}" \
+	bevy build --locked --release web --bundle --wasm-opt false
+
 # Run everything in CI order
 all: fmt docs clippy bevy-lints test check-web
 
