@@ -1,4 +1,4 @@
-//! Enemies: bodies that chase the player and hurt them on contact.
+//! Enemies: bodies that come after the player and hurt them.
 
 use std::time::Duration;
 
@@ -6,20 +6,30 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
+    bolt::bolt,
     combat::{Health, Hit, Killed, Radius, touching},
     player::Player,
 };
 
 const BITE_PAUSE: Duration = Duration::from_millis(500);
+const SPIT_PAUSE: Duration = Duration::from_secs(2);
+const SPITTER_DISTANCE: f32 = 250.0;
+const SPIT_RANGE: f32 = SPITTER_DISTANCE + 10.0;
 
 pub struct EnemyPlugin;
 
 impl Plugin for EnemyPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(remove_killed).add_systems(
-            Update,
-            (chase.in_set(Step::Move), bite.in_set(Step::Collide)),
-        );
+        app.add_observer(remove_killed)
+            .add_observer(arm_spitter)
+            .add_systems(
+                Update,
+                (
+                    chase.in_set(Step::Move),
+                    spit.in_set(Step::Fire),
+                    bite.in_set(Step::Collide),
+                ),
+            );
     }
 }
 
@@ -34,11 +44,16 @@ pub struct Enemy {
 #[derive(Component)]
 struct BitePause(Timer);
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Component)]
+struct Spitter(Timer);
+
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Grunt,
     Runner,
     Brute,
+    /// Keeps its distance and shoots bolts, which deal its damage.
+    Spitter,
 }
 
 /// What sets a [`Kind`] apart. Speed, health and damage are multiples of a grunt's.
@@ -74,6 +89,13 @@ impl Kind {
                 radius: 24.0,
                 color: Color::srgb(0.5, 0.05, 0.1),
             },
+            Kind::Spitter => Traits {
+                speed: 1.0,
+                health: 1.0,
+                damage: 1.0,
+                radius: 12.0,
+                color: Color::srgb(0.65, 0.3, 0.95),
+            },
         }
     }
 }
@@ -86,6 +108,7 @@ pub fn enemy_of_kind(kind: Kind, grunt: Enemy, grunt_health: f32, position: Vec2
     pause.finish();
     (
         DespawnOnExit(Phase::Fighting),
+        kind,
         Enemy {
             speed: grunt.speed * traits.speed,
             damage: grunt.damage * traits.damage,
@@ -104,18 +127,43 @@ pub fn enemy(enemy: Enemy, health: f32, position: Vec2) -> impl Bundle {
     enemy_of_kind(Kind::Grunt, enemy, health, position)
 }
 
+fn arm_spitter(added: On<Add<Kind>>, kinds: Query<&Kind>, mut commands: Commands) {
+    if kinds.get(added.entity) == Ok(&Kind::Spitter) {
+        commands
+            .entity(added.entity)
+            .insert(Spitter(Timer::new(SPIT_PAUSE, TimerMode::Once)));
+    }
+}
+
 fn chase(
     time: Res<Time>,
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<(&mut Transform, &Enemy)>,
+    mut enemies: Query<(&mut Transform, &Enemy, Has<Spitter>)>,
 ) {
-    for (mut transform, enemy) in &mut enemies {
+    let target = player.translation.truncate();
+    for (mut transform, enemy, is_spitter) in &mut enemies {
         let position = transform.translation.truncate();
-        let next = position.move_towards(
-            player.translation.truncate(),
-            enemy.speed * time.delta_secs(),
-        );
+        let nearest = if is_spitter { SPITTER_DISTANCE } else { 0.0 };
+        let left = (position.distance(target) - nearest).max(0.0);
+        let next = position.move_towards(target, left.min(enemy.speed * time.delta_secs()));
         transform.translation = next.extend(transform.translation.z);
+    }
+}
+
+fn spit(
+    time: Res<Time>,
+    player: Single<&Transform, With<Player>>,
+    mut spitters: Query<(&Transform, &Enemy, &mut Spitter)>,
+    mut commands: Commands,
+) {
+    let target = player.translation.truncate();
+    for (transform, enemy, mut pause) in &mut spitters {
+        let from = transform.translation.truncate();
+        pause.0.tick(time.delta());
+        if pause.0.is_finished() && from.distance(target) <= SPIT_RANGE {
+            pause.0.reset();
+            commands.spawn(bolt(enemy.damage, from, target));
+        }
     }
 }
 
@@ -148,6 +196,7 @@ fn remove_killed(killed: On<Killed>, enemies: Query<(), With<Enemy>>, mut comman
 mod tests {
     use super::*;
     use crate::gameplay::{
+        bolt::{Bolt, BoltPlugin},
         combat::CombatPlugin,
         player::PlayerPlugin,
         testing::{FRAME, count, playing, run_frames},
@@ -233,17 +282,66 @@ mod tests {
 
     #[test]
     fn every_kind_is_drawn_as_large_as_it_is_and_in_its_own_colour() {
-        let looks = [Kind::Runner, Kind::Grunt, Kind::Brute].map(|kind| {
+        let looks = [Kind::Runner, Kind::Grunt, Kind::Brute, Kind::Spitter].map(|kind| {
             let (app, entity) = arena_with(kind, Vec2::new(300.0, 0.0));
             let Radius(radius) = *app.world().get::<Radius>(entity).unwrap();
             let sprite = app.world().get::<Sprite>(entity).unwrap();
             assert_eq!(sprite.custom_size, Some(Vec2::splat(2.0 * radius)));
             (radius, sprite.color)
         });
-        let [runner, grunt, brute] = looks;
+        let [runner, grunt, brute, spitter] = looks;
         assert!(runner.0 < grunt.0);
         assert_eq!(brute.0, 2.0 * grunt.0);
         assert!(runner.1 != grunt.1 && grunt.1 != brute.1 && brute.1 != runner.1);
+        assert!(
+            [runner, grunt, brute]
+                .iter()
+                .all(|kind| kind.1 != spitter.1)
+        );
+    }
+
+    #[test]
+    fn a_spitter_walks_up_to_its_distance_and_stands_there() {
+        let (mut app, entity) = arena_with(Kind::Spitter, Vec2::new(300.0, 0.0));
+        let mut x_after = |frames| {
+            run_frames(&mut app, frames);
+            app.world().get::<Transform>(entity).unwrap().translation.x
+        };
+        assert!((x_after(1) - (300.0 - GRUNT.speed * FRAME)).abs() < 0.01);
+        assert!((x_after(20) - 250.0).abs() < 0.01);
+        assert!((x_after(20) - 250.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_spitter_in_range_spits_every_two_seconds_and_the_others_never_do() {
+        for (kind, expected) in [
+            (Kind::Spitter, [0, 1, 1, 2]),
+            (Kind::Grunt, [0; 4]),
+            (Kind::Runner, [0; 4]),
+            (Kind::Brute, [0; 4]),
+        ] {
+            let (mut app, _) = arena_with(kind, Vec2::new(250.0, 0.0));
+            for (frames, bolts) in [18, 4, 14, 6].into_iter().zip(expected) {
+                run_frames(&mut app, frames);
+                assert_eq!(count::<Bolt>(&mut app), bolts, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_spitter_too_far_away_holds_its_bolt() {
+        let (mut app, _) = arena_with(Kind::Spitter, Vec2::new(500.0, 0.0));
+        run_frames(&mut app, 40);
+        assert_eq!(count::<Bolt>(&mut app), 0);
+    }
+
+    #[test]
+    fn a_spitter_hurts_a_player_who_stands_still_from_afar() {
+        let (mut app, _) = arena_with(Kind::Spitter, Vec2::new(250.0, 0.0));
+        app.add_plugins(BoltPlugin);
+        let full = player_health(&mut app);
+        run_frames(&mut app, 35);
+        assert_eq!(player_health(&mut app), full - GRUNT.damage);
     }
 
     #[test]
