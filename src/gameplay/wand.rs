@@ -56,6 +56,18 @@ impl Wand {
         }
     }
 
+    /// The slots in casting order.
+    pub fn slots(&self) -> &[Option<Spell>] {
+        &self.slots
+    }
+
+    /// Exchanges the contents of two slots. The wand's next cast starts over from the
+    /// first slot. Panics if either slot does not exist.
+    pub fn swap_slots(&mut self, a: usize, b: usize) {
+        self.slots.swap(a, b);
+        self.next_slot = 0;
+    }
+
     fn pass_time(&mut self, delta: Duration) {
         self.pause = self.pause.saturating_sub(delta);
         self.mana = (self.mana + self.mana_per_second * delta.as_secs_f32()).min(self.max_mana);
@@ -176,6 +188,20 @@ mod tests {
     fn casts_are_a_cast_delay_apart_and_a_recharge_follows_the_last() {
         let mut wand = wand(&[Some(Spell::Spark), Some(Spell::Spark), None], 90.0, 90.0);
         assert_eq!(cast_times(&mut wand, 10), [0, 1, 4, 5, 8, 9]);
+    }
+
+    #[test]
+    fn swapping_slots_changes_the_casts_and_starts_over_from_the_left() {
+        let slots = [
+            Some(Spell::Spark),
+            Some(Spell::DoubleCast),
+            Some(Spell::Spark),
+        ];
+        let mut wand = wand(&slots, 90.0, 90.0);
+        assert_eq!(wand.try_cast().unwrap().shots.len(), 1);
+        wand.swap_slots(0, 1);
+        wand.pass_time(Duration::from_secs(1));
+        assert_eq!(wand.try_cast().unwrap().shots.len(), 2);
     }
 
     #[test]

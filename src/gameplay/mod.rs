@@ -12,6 +12,7 @@ mod projectile;
 mod spell;
 mod wand;
 mod waves;
+mod workshop;
 
 use bevy::prelude::*;
 
@@ -38,6 +39,7 @@ impl Plugin for GameplayPlugin {
             projectile::ProjectilePlugin,
             wand::WandPlugin,
             waves::WavesPlugin,
+            workshop::WorkshopPlugin,
         ))
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
     }

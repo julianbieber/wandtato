@@ -1,4 +1,4 @@
-//! The panels shown over a run that is standing still.
+//! The panels shown over a run that is paused or over, and what menus share.
 
 use bevy::{
     feathers::{
@@ -18,7 +18,6 @@ pub struct MenusPlugin;
 impl Plugin for MenusPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(Pause::Paused), show_pause)
-            .add_systems(OnEnter(Phase::Break), show_break)
             .add_systems(OnEnter(Phase::Won), show_won)
             .add_systems(OnEnter(Phase::Lost), show_lost);
     }
@@ -27,28 +26,12 @@ impl Plugin for MenusPlugin {
 fn show_pause(mut commands: Commands) {
     commands.spawn_scene(bsn! {
         DespawnOnExit<Pause>(Pause::Paused)
-        @panel()
+        @panel(30.0)
         Children [
             Text("Paused")
             --
             @FeathersButton { @caption: bsn! { Text("Resume") ThemedText } }
             on(resume)
-            --
-            @FeathersButton { @caption: bsn! { Text("Leave run") ThemedText } }
-            on(leave)
-        ]
-    });
-}
-
-fn show_break(mut commands: Commands) {
-    commands.spawn_scene(bsn! {
-        DespawnOnExit<Phase>(Phase::Break)
-        @panel()
-        Children [
-            Text("Wave survived")
-            --
-            @FeathersButton { @caption: bsn! { Text("Next wave") ThemedText } }
-            on(start_next_wave)
             --
             @FeathersButton { @caption: bsn! { Text("Leave run") ThemedText } }
             on(leave)
@@ -67,7 +50,7 @@ fn show_lost(mut commands: Commands) {
 fn run_over(phase: Phase, title: &'static str) -> impl Scene {
     bsn! {
         DespawnOnExit<Phase>({phase})
-        @panel()
+        @panel(30.0)
         Children [
             Text({title})
             --
@@ -80,13 +63,14 @@ fn run_over(phase: Phase, title: &'static str) -> impl Scene {
     }
 }
 
-fn panel() -> impl Scene {
+/// The box a menu sits in, centred and `width` percent of the window wide.
+pub fn panel(width: f32) -> impl Scene {
     bsn! {
         Node {
             position_type: PositionType::Absolute,
-            left: percent(35),
+            left: percent((100.0 - width) / 2.0),
             top: percent(30),
-            width: percent(30),
+            width: percent(width),
             padding: UiRect::all(px(24)),
             flex_direction: FlexDirection::Column,
             row_gap: px(12),
@@ -99,11 +83,8 @@ fn resume(_: On<Activate>, mut next: ResMut<NextState<Pause>>) {
     next.set(Pause::Running);
 }
 
-fn start_next_wave(_: On<Activate>, mut next: ResMut<NextState<Phase>>) {
-    next.set(Phase::Fighting);
-}
-
-fn leave(_: On<Activate>, mut next: ResMut<NextState<Screen>>) {
+/// Ends the run and goes to the main menu.
+pub fn leave(_: On<Activate>, mut next: ResMut<NextState<Screen>>) {
     next.set(Screen::Main);
 }
 
@@ -124,19 +105,6 @@ mod tests {
         player::{Player, PlayerPlugin},
         testing::{playing, run_frames},
     };
-
-    #[test]
-    fn the_next_wave_button_resumes_the_fight() {
-        let mut app = playing(PlayerPlugin);
-        app.world_mut()
-            .resource_mut::<NextState<Phase>>()
-            .set(Phase::Break);
-        run_frames(&mut app, 1);
-        let button = app.world_mut().spawn_empty().observe(start_next_wave).id();
-        app.world_mut().trigger(Activate { entity: button });
-        run_frames(&mut app, 1);
-        assert_eq!(*app.world().resource::<State<Phase>>(), Phase::Fighting);
-    }
 
     #[test]
     fn restarting_a_lost_run_starts_a_fresh_fight() {

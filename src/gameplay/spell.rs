@@ -8,6 +8,13 @@ pub enum Spell {
 }
 
 impl Spell {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Spark => "Spark",
+            Self::DoubleCast => "Double cast",
+        }
+    }
+
     fn mana_cost(self) -> f32 {
         match self {
             Self::Spark => 5.0,
