@@ -20,6 +20,7 @@ mod player;
 mod projectile;
 mod remains;
 mod shop;
+mod sigil;
 mod spell;
 mod wand;
 mod wand_readout;
@@ -51,6 +52,7 @@ impl Plugin for GameplayPlugin {
             feedback::FeedbackPlugin,
             hud::HudPlugin,
             menus::MenusPlugin,
+            sigil::SigilPlugin,
             wand_readout::WandReadoutPlugin,
             workshop::WorkshopPlugin,
         ))
