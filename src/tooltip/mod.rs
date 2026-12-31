@@ -20,6 +20,9 @@ pub use view::render_content;
 /// and adds the example colour of every tooltip token `UiTheme` leaves undefined,
 /// again whenever the game swaps its theme. It never replaces `UiTheme`.
 ///
+/// While something is dragged, unless the drag began inside a tooltip, every open
+/// tooltip closes and hovering opens none.
+///
 /// Tooltip layers close on Escape only when the game also adds
 /// [`crate::escape::EscapePlugin`]; without it they still close on hover-out.
 pub struct TooltipPlugin;
@@ -35,7 +38,8 @@ impl Plugin for TooltipPlugin {
                     style::add_missing_tooltip_tokens
                         .run_if(resource_exists_and_changed::<UiTheme>),
                     interaction::track_hover_intent,
-                    interaction::open_pending_tooltip,
+                    interaction::close_every_chain.run_if(interaction::dragging),
+                    interaction::open_pending_tooltip.run_if(not(interaction::dragging)),
                 )
                     .chain(),
             );
