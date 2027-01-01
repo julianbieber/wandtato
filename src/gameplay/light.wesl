@@ -11,6 +11,8 @@ const THICKEST_FOG: f32 = 3.2;
 const FOG_PALENESS: f32 = 0.2;
 const CORE: f32 = 5.0;
 const GRAIN: f32 = 0.12;
+const SOFT_END: f32 = 12.0;
+const TAU: f32 = 6.2831853;
 
 struct Source {
     at: vec4<f32>,
@@ -20,10 +22,12 @@ struct Source {
 struct Lights {
     count: vec4<u32>,
     seconds: vec4<f32>,
+    sight: Source,
     sources: array<Source, MAX_LIGHTS>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> lights: Lights;
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var reaches: texture_2d<f32>;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -44,8 +48,31 @@ fn light_count() -> u32 {
 fn light_at(source: Source, at: vec2<f32>) -> vec3<f32> {
     let distance = distance(at, source.at.xy) / max(source.at.z, 0.001);
     let square = distance * distance;
-    let fade = saturate(1.0 - square);
-    return source.color.rgb * fade * fade / (1.0 + CORE * square);
+    if square >= 1.0 {
+        return vec3(0.0);
+    }
+    let fade = 1.0 - square;
+    return source.color.rgb * fade * fade / (1.0 + CORE * square) * arrives(source, at);
+}
+
+fn arrives(source: Source, at: vec2<f32>) -> f32 {
+    let rays = u32(source.color.w);
+    if rays == 0u {
+        return 1.0;
+    }
+    let way = at - source.at.xy;
+    let turn = fract(atan2(way.y, way.x) / TAU + 1.0) * f32(rays);
+    let before = u32(turn) % rays;
+    let after = (before + 1u) % rays;
+    let first = u32(source.at.w);
+    let ends = vec2(reach_of(first + before), reach_of(first + after));
+    let lit = saturate((ends - length(way)) / SOFT_END);
+    return mix(lit.x, lit.y, fract(turn));
+}
+
+fn reach_of(ray: u32) -> f32 {
+    let across = textureDimensions(reaches).x;
+    return textureLoad(reaches, vec2(ray % across, ray / across), 0).r;
 }
 
 fn reveal(light: vec3<f32>) -> f32 {

@@ -21,7 +21,7 @@ use crate::{
     gameplay::{
         combat::Radius,
         enemy::Enemy,
-        light::{Lights, LitMaterial, lit_material},
+        light::{Lights, LitMaterial, REACHES, lit_material},
         player::Player,
     },
     screens::Screen,
@@ -69,6 +69,8 @@ fn shader() -> ShaderRef {
 struct Ground {
     #[uniform(0)]
     lights: Lights,
+    #[texture(10, sample_type = "float", filterable = false)]
+    reaches: Handle<Image>,
     #[texture(1, sample_type = "u_int")]
     grains: Handle<Image>,
     #[uniform(2)]
@@ -101,6 +103,8 @@ impl Material2d for Ground {
 struct Air {
     #[uniform(0)]
     lights: Lights,
+    #[texture(10, sample_type = "float", filterable = false)]
+    reaches: Handle<Image>,
 }
 
 impl LitMaterial for Air {
@@ -229,6 +233,7 @@ fn spawn_pictures(
         Mesh2d(meshes.add(Rectangle::from_length(1.0))),
         MeshMaterial2d(grounds.add(Ground {
             lights: Lights::default(),
+            reaches: REACHES,
             grains: images.add(Image::new_fill(
                 Extent3d::default(),
                 TextureDimension::D2,
@@ -250,6 +255,7 @@ fn spawn_pictures(
         Mesh2d(meshes.add(Quads::default().mesh())),
         MeshMaterial2d(airs.add(Air {
             lights: Lights::default(),
+            reaches: REACHES,
         })),
         Transform::from_xyz(0.0, 0.0, FLYING_Z),
     ));

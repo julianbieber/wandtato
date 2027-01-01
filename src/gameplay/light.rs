@@ -1,8 +1,13 @@
 //! Darkness over the arena, and the lights that push it back.
 //!
-//! Everything drawn in the world lies in the dark unless a [`Light`] reaches it.
-//! Whatever is drawn at a height of two or more, and all UI, keeps its own
-//! brightness.
+//! Everything drawn in the world lies in the dark unless a [`Light`] reaches it, and walls
+//! stop light. Whatever is drawn at a height of two or more, and all UI, keeps its own
+//! brightness. What the player has no free line to is not seen at all, except what is
+//! drawn at a height of three or more, and UI.
+
+mod reach;
+
+use std::f32::consts::TAU;
 
 use bevy::{
     asset::{AssetEventSystems, AssetPath, embedded_asset, embedded_path},
@@ -16,12 +21,22 @@ use bevy::{
     sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPipeline, Material2dPlugin},
 };
 
-use super::{Pause, bolt::Bolt, player::Player};
+pub use reach::REACHES;
+
+use super::{Pause, arena::Level, bolt::Bolt, player::Player};
 use crate::screens::Screen;
+use reach::{Fan, Reaches, SPACE};
 
 const DARKNESS_Z: f32 = 1.5;
 const DARKNESS_SIZE: f32 = 20_000.0;
 const MAX_LIGHTS: usize = 128;
+
+const SIGHT_Z: f32 = 2.5;
+const SIGHT_RADIUS: f32 = 1700.0;
+const SIGHT_RAYS: usize = 2048;
+const BETWEEN_RAYS: f32 = 4.0;
+const MOST_RAYS: usize = (SPACE - SIGHT_RAYS) / MAX_LIGHTS;
+const OUT_OF_THE_WALL: f32 = 1.0;
 
 /// What the player carries while unharmed.
 pub const LANTERN: Light = Light {
@@ -31,17 +46,35 @@ pub const LANTERN: Light = Light {
 };
 const BOLT_REACH: f32 = 110.0;
 
-/// Darkens the arena during a run. Gives the player a lantern and every bolt a light
-/// of its own colour.
+/// Darkens the arena during a run and hides what the player has no free line to. Gives the
+/// player a lantern and every bolt a light of its own colour.
 pub struct LightPlugin;
 
 impl Plugin for LightPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "light.wesl");
-        app.add_plugins((lit_material::<Darkness>, hand_out_lights, keep_glow_time))
-            .add_systems(OnEnter(Screen::Gameplay), spawn_darkness);
+        embedded_asset!(app, "light/sight.wesl");
+        app.init_resource::<Lights>()
+            .add_plugins((
+                lit_material::<Darkness>,
+                lit_material::<Sight>,
+                hand_out_lights,
+                keep_glow_time,
+            ))
+            .add_systems(OnEnter(Screen::Gameplay), (spawn_darkness, spawn_sight))
+            .add_systems(
+                PostUpdate,
+                gather_lights
+                    .in_set(LightSystems)
+                    .after(TransformSystems::Propagate)
+                    .before(AssetEventSystems)
+                    .run_if(in_state(Screen::Gameplay)),
+            );
     }
 }
+
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+struct LightSystems;
 
 /// The time by which lights flicker and fog drifts. Stands still while the fight is
 /// paused.
@@ -61,7 +94,8 @@ fn pass_time(time: Res<Time>, mut glow: ResMut<GlowTime>) {
 }
 
 /// A material whose shader reads the lights of the arena. Its shader finds them in
-/// `light.wesl`, which expects them at binding 0 and is there only with [`LightPlugin`].
+/// `light.wesl`, which expects them at binding 0 and [`REACHES`] at binding 10, and is there
+/// only with [`LightPlugin`].
 pub trait LitMaterial: Material2d {
     fn lights(&mut self) -> &mut Lights;
 }
@@ -75,14 +109,12 @@ where
     app.add_plugins(Material2dPlugin::<M>::default())
         .add_systems(
             PostUpdate,
-            shine::<M>
-                .after(TransformSystems::Propagate)
-                .before(AssetEventSystems),
+            shine::<M>.after(LightSystems).before(AssetEventSystems),
         );
 }
 
-/// Makes its entity shine on the ground and bodies around it. Follows the entity, also
-/// as the child of another, and may change at any time.
+/// Makes its entity shine on the ground and bodies around it, as far as no wall is in the
+/// way. Follows the entity, also as the child of another, and may change at any time.
 ///
 /// When there are more lights than can be drawn at once, those with the smallest
 /// radius stay dark.
@@ -129,6 +161,8 @@ fn light_bolt(added: On<Add<Bolt>>, bolts: Query<&Sprite>, mut commands: Command
 struct Darkness {
     #[uniform(0)]
     lights: Lights,
+    #[texture(10, sample_type = "float", filterable = false)]
+    reaches: Handle<Image>,
 }
 
 impl LitMaterial for Darkness {
@@ -138,16 +172,17 @@ impl LitMaterial for Darkness {
 }
 
 /// Every light that is drawn, as a shader reads it. None by default.
-#[derive(ShaderType, Clone)]
+#[derive(Resource, ShaderType, Clone)]
 pub struct Lights {
     count: UVec4,
     seconds: Vec4,
+    sight: Source,
     sources: [Source; MAX_LIGHTS],
 }
 
 impl Default for Lights {
     fn default() -> Self {
-        gather([], 0.0)
+        gather(&Level::default(), None, [], 0.0).0
     }
 }
 
@@ -155,6 +190,15 @@ impl Default for Lights {
 struct Source {
     at: Vec4,
     color: Vec4,
+}
+
+impl Source {
+    fn new(at: Vec2, radius: f32, color: Vec3, fan: Fan) -> Self {
+        Self {
+            at: at.extend(radius).extend(fan.first as f32),
+            color: color.extend(fan.rays as f32),
+        }
+    }
 }
 
 impl Material2d for Darkness {
@@ -204,45 +248,119 @@ fn spawn_darkness(
         Mesh2d(meshes.add(Rectangle::from_length(DARKNESS_SIZE))),
         MeshMaterial2d(materials.add(Darkness {
             lights: Lights::default(),
+            reaches: REACHES,
         })),
         Transform::from_xyz(0.0, 0.0, DARKNESS_Z),
     ));
 }
 
-fn shine<M: LitMaterial>(
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+struct Sight {
+    #[uniform(0)]
+    lights: Lights,
+    #[texture(10, sample_type = "float", filterable = false)]
+    reaches: Handle<Image>,
+}
+
+impl LitMaterial for Sight {
+    fn lights(&mut self) -> &mut Lights {
+        &mut self.lights
+    }
+}
+
+impl Material2d for Sight {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Path(
+            AssetPath::from_path_buf(embedded_path!("light/sight.wesl")).with_source("embedded"),
+        )
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+}
+
+fn spawn_sight(
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<Sight>>,
+    mut commands: Commands,
+) {
+    commands.spawn((
+        DespawnOnExit(Screen::Gameplay),
+        Mesh2d(meshes.add(Rectangle::from_length(DARKNESS_SIZE))),
+        MeshMaterial2d(materials.add(Sight {
+            lights: Lights::default(),
+            reaches: REACHES,
+        })),
+        Transform::from_xyz(0.0, 0.0, SIGHT_Z),
+    ));
+}
+
+fn gather_lights(
     time: Res<GlowTime>,
+    level: Res<Level>,
     lights: Query<(&GlobalTransform, &Light)>,
+    player: Option<Single<&GlobalTransform, With<Player>>>,
+    mut gathered: ResMut<Lights>,
+    mut images: ResMut<Assets<Image>>,
+) -> Result {
+    let reaches;
+    (*gathered, reaches) = gather(
+        &level,
+        player.map(|at| at.translation().truncate()),
+        lights
+            .iter()
+            .map(|(at, light)| (at.translation().truncate(), *light)),
+        time.seconds,
+    );
+    images.insert(&REACHES, reaches.picture())?;
+    Ok(())
+}
+
+fn shine<M: LitMaterial>(
+    gathered: Res<Lights>,
     lit: Single<&MeshMaterial2d<M>>,
     mut materials: ResMut<Assets<M>>,
 ) {
     if let Some(mut material) = materials.get_mut(&lit.0) {
-        *material.lights() = gather(
-            lights
-                .iter()
-                .map(|(at, light)| (at.translation().truncate(), *light)),
-            time.seconds,
-        );
+        *material.lights() = gathered.clone();
     }
 }
 
-fn gather(lights: impl IntoIterator<Item = (Vec2, Light)>, seconds: f32) -> Lights {
+fn gather(
+    level: &Level,
+    eye: Option<Vec2>,
+    lights: impl IntoIterator<Item = (Vec2, Light)>,
+    seconds: f32,
+) -> (Lights, Reaches) {
     let mut lights: Vec<_> = lights.into_iter().collect();
     lights.sort_by(|(_, a), (_, b)| b.radius.total_cmp(&a.radius));
     lights.truncate(MAX_LIGHTS);
 
+    let mut reaches = Reaches::default();
+    let sight = eye.map_or_else(Source::default, |eye| {
+        let fan = reaches.cast(level, eye, SIGHT_RADIUS, SIGHT_RAYS);
+        Source::new(eye, SIGHT_RADIUS, Vec3::ZERO, fan)
+    });
     let mut sources = [Source::default(); MAX_LIGHTS];
     for (source, (at, light)) in sources.iter_mut().zip(&lights) {
-        let brightness = 1.0 - light.flicker * dip(seconds);
-        *source = Source {
-            at: at.extend(light.radius).extend(0.0),
-            color: (light.color.to_vec3() * brightness).extend(0.0),
+        let at = if level.clearance(*at) < OUT_OF_THE_WALL {
+            level.clamp(*at, OUT_OF_THE_WALL)
+        } else {
+            *at
         };
+        let rays = ((TAU * light.radius / BETWEEN_RAYS) as usize).clamp(1, MOST_RAYS);
+        let fan = reaches.cast(level, at, light.radius, rays);
+        let brightness = 1.0 - light.flicker * dip(seconds);
+        *source = Source::new(at, light.radius, light.color.to_vec3() * brightness, fan);
     }
-    Lights {
+    let lights = Lights {
         count: UVec4::new(lights.len() as u32, 0, 0, 0),
         seconds: Vec4::splat(seconds),
+        sight,
         sources,
-    }
+    };
+    (lights, reaches)
 }
 
 fn dip(seconds: f32) -> f32 {
@@ -265,8 +383,12 @@ mod tests {
         flicker: 0.0,
     };
 
+    fn shining(lights: impl IntoIterator<Item = (Vec2, Light)>, seconds: f32) -> Lights {
+        gather(&Level::default(), None, lights, seconds).0
+    }
+
     fn brightness(light: Light, seconds: f32) -> f32 {
-        gather([(Vec2::ZERO, light)], seconds).sources[0].color.x
+        shining([(Vec2::ZERO, light)], seconds).sources[0].color.x
     }
 
     #[test]
@@ -292,7 +414,7 @@ mod tests {
 
     #[test]
     fn a_light_shines_from_where_its_body_is() {
-        let lights = gather([(Vec2::new(3.0, 4.0), STEADY)], 0.0);
+        let lights = shining([(Vec2::new(3.0, 4.0), STEADY)], 0.0);
         assert_eq!(lights.count.x, 1);
         assert_eq!(lights.sources[0].at, Vec4::new(3.0, 4.0, 100.0, 0.0));
     }
@@ -347,8 +469,59 @@ mod tests {
             },
         );
         let crowd = std::iter::repeat_n(small, 2 * MAX_LIGHTS);
-        let lights = gather(crowd.chain([(Vec2::ONE, STEADY)]), 0.0);
+        let lights = shining(crowd.chain([(Vec2::ONE, STEADY)]), 0.0);
         assert_eq!(lights.count.x as usize, MAX_LIGHTS);
         assert_eq!(lights.sources[0].at.z, STEADY.radius);
+    }
+
+    #[test]
+    fn what_explodes_on_a_wall_shines_from_in_front_of_it() {
+        let level = Level::with_a_wall_from_100_to_160_open_around_y_250();
+        let inside = Vec2::new(102.0, 0.0);
+        let (lights, _) = gather(&level, None, [(inside, STEADY)], 0.0);
+        assert!((90.0..100.0).contains(&lights.sources[0].at.x));
+    }
+
+    #[test]
+    fn the_player_sees_as_far_as_walls_allow_and_everything_without_walls() {
+        let walled = Level::with_a_wall_from_100_to_160_open_around_y_250();
+        let rays = |level: &Level, eye| gather(level, eye, [], 0.0).0.sight.color.w;
+        assert_eq!(rays(&walled, Some(Vec2::ZERO)), SIGHT_RAYS as f32);
+        assert_eq!(rays(&walled, None), 0.0);
+    }
+
+    #[test]
+    fn a_new_level_stops_sight_with_walls_of_its_own() {
+        let mut app = playing((AssetPlugin::default(), PlayerPlugin, |app: &mut App| {
+            app.init_asset::<Image>()
+                .init_resource::<Lights>()
+                .init_resource::<GlowTime>()
+                .add_systems(PostUpdate, gather_lights);
+        }));
+        let rays = |app: &App| app.world().resource::<Lights>().sight.color.w;
+        assert_eq!(rays(&app), SIGHT_RAYS as f32);
+        let reaches = |app: &App| {
+            let images = app.world().resource::<Assets<Image>>();
+            images.get(&REACHES).unwrap().data.clone()
+        };
+        let before = reaches(&app);
+        app.insert_resource(Level::with_maze(1));
+        run_frames(&mut app, 1);
+        assert!(reaches(&app) != before);
+    }
+
+    #[test]
+    fn walls_stop_every_light_however_many_and_large_they_are() {
+        let level = Level::with_a_wall_from_100_to_160_open_around_y_250();
+        let huge = Light {
+            radius: 1000.0,
+            ..STEADY
+        };
+        let crowd = std::iter::repeat_n((Vec2::ZERO, huge), MAX_LIGHTS);
+        let (lights, _) = gather(&level, Some(Vec2::ZERO), crowd, 0.0);
+        for source in lights.sources {
+            assert!(source.color.w > 0.0);
+            assert!((source.at.w + source.color.w) as usize <= SPACE);
+        }
     }
 }
