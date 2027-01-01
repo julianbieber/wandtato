@@ -16,7 +16,7 @@ use bevy::{
 use super::{
     Phase,
     levels::open_level,
-    light::{Lights, LitMaterial, lit_material},
+    light::{Lights, LitMaterial, REACHES, lit_material},
     maze::{Maze, Room},
 };
 use crate::screens::Screen;
@@ -27,6 +27,9 @@ const VISIBLE_BANK: f32 = 40.0;
 const LONGEST_STEP: f32 = 12.0;
 const SHORTEST_STEP: f32 = 2.0;
 const SLACK: f32 = 0.1;
+
+const LIT_ROCK: f32 = 24.0;
+const SHORTEST_STEP_OF_LIGHT: f32 = 6.0;
 
 const GROUND_Z: f32 = -10.0;
 const TILE: f32 = 896.0;
@@ -143,6 +146,31 @@ impl Level {
         self.block_between(from, to, radius).is_none()
     }
 
+    /// How far light gets from `from` in `direction`, or `None` if nothing stops it within
+    /// `farthest`. It lights the face of the wall that stops it and never comes out on the
+    /// other side. `direction` has a length of one.
+    pub fn light_end(&self, from: Vec2, direction: Vec2, farthest: f32) -> Option<f32> {
+        let mut walked = 0.0;
+        let mut clearance = self.clearance(from);
+        while clearance > 0.0 {
+            walked += clearance.max(SHORTEST_STEP_OF_LIGHT);
+            if walked >= farthest {
+                return None;
+            }
+            clearance = self.clearance(from + direction * walked);
+        }
+        while clearance > -LIT_ROCK {
+            let next = self.clearance(from + direction * (walked + SHORTEST_STEP_OF_LIGHT));
+            if next >= clearance {
+                break;
+            }
+            let share_lit = (clearance + LIT_ROCK) / (clearance - next);
+            walked += SHORTEST_STEP_OF_LIGHT * share_lit.min(1.0);
+            clearance = next;
+        }
+        Some(walked)
+    }
+
     /// The nearest to `from` of those `targets` a body of `radius` can go straight to.
     pub fn nearest_in_sight(
         &self,
@@ -217,6 +245,8 @@ fn draw_earth(
 struct Ground {
     #[uniform(0)]
     lights: Lights,
+    #[texture(10, sample_type = "float", filterable = false)]
+    reaches: Handle<Image>,
     #[texture(1)]
     #[sampler(2)]
     slopes: Handle<Image>,
@@ -272,6 +302,7 @@ fn lay_level(
         Mesh2d(meshes.add(Rectangle::from_size(ARENA_SIZE + 2.0 * ABYSS))),
         MeshMaterial2d(materials.add(Ground {
             lights: Lights::default(),
+            reaches: REACHES,
             slopes: earth.slopes.clone(),
             colors: earth.colors.clone(),
             rim_slopes: images.add(rim_slopes),

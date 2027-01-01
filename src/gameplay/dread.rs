@@ -13,7 +13,7 @@ use bevy::{
 
 use super::{
     combat::Health,
-    light::{GlowTime, LANTERN, Light, Lights, LitMaterial, lit_material},
+    light::{GlowTime, LANTERN, Light, Lights, LitMaterial, REACHES, lit_material},
     player::Player,
 };
 use crate::screens::Screen;
@@ -54,6 +54,8 @@ fn weaken_lantern(app: &mut App) {
 struct Edge {
     #[uniform(0)]
     lights: Lights,
+    #[texture(10, sample_type = "float", filterable = false)]
+    reaches: Handle<Image>,
     #[uniform(1)]
     strength: Vec4,
 }
@@ -86,6 +88,7 @@ fn spawn_edge(
         Mesh2d(meshes.add(Rectangle::from_length(EDGE_SIZE))),
         MeshMaterial2d(materials.add(Edge {
             lights: Lights::default(),
+            reaches: REACHES,
             strength: Vec4::ZERO,
         })),
         Transform::from_xyz(0.0, 0.0, ABOVE_GROUND),

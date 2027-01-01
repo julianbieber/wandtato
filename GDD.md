@@ -49,8 +49,11 @@ they step into it.
 
 Light is the main thing to play with: every projectile and enemy bolt carries a small
 light in its own colour, and an explosion lights up everything around it for a moment.
-Nothing may hit the player unseen, so the darkness is never complete. Numbers and text
-stay bright and easy to read.
+Walls stop all of it, so it falls through openings and swings as its source moves.
+
+What the player has no free line to is black: no creature there is seen, not even its
+eyes, and no light. In what they can see, the darkness is never complete, so nothing hits
+the player unseen. Numbers and text stay bright and easy to read, also over the black.
 
 Menus belong to the same night: near-black panels, letters the colour of bone, edges and
 buttons of dried red, and a typeface with a touch of blackletter. The main menu lies over
