@@ -10,13 +10,14 @@ use bevy::{
 
 use super::{
     Phase, add_rules,
-    arena::{Level, MazeSeed},
+    arena::Level,
     bag::Bag,
     bolt::Bolt,
     combat::{Health, Killed, Radius},
     enemy::Enemy,
     gold::{Gold, GoldPiece},
     items::Item,
+    levels::MazeSeed,
     player::{Player, Stats},
     shop::{OfferSeed, Shop},
     spell::Spell,
@@ -541,6 +542,12 @@ mod tests {
         for seed in 1..4 {
             let mut app = run_of(Autoplayer::Mover, seed);
             app.update();
+            app.insert_resource(Level::with_maze(seed));
+            let mut laid = app.world_mut().query_filtered::<Entity, With<GoldPiece>>();
+            let laid: Vec<Entity> = laid.iter(app.world()).collect();
+            for piece in laid {
+                app.world_mut().despawn(piece);
+            }
             let level = app.world().resource::<Level>();
             let far = level.clamp(Vec2::new(1000.0, 500.0), 16.0);
             assert!(!level.has_free_line(Vec2::ZERO, far, 0.0));

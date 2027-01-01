@@ -1,4 +1,5 @@
-//! What killed enemies leave behind, and how much of it the player holds.
+//! The gold that lies in the level, what killed enemies leave behind, and how much of it
+//! the player holds.
 
 use bevy::prelude::*;
 
@@ -15,6 +16,9 @@ use crate::screens::Screen;
 
 const RADIUS: f32 = 8.0;
 const PIECE_VALUE: u32 = 1;
+const KILLS_PER_PIECE_IN_A_PILE: u32 = 3;
+const PILE_SPREAD: f32 = 9.0;
+const GOLDEN_ANGLE: f32 = 2.399_963;
 const BELOW_BODIES: f32 = -1.0;
 
 pub struct GoldPlugin;
@@ -22,6 +26,7 @@ pub struct GoldPlugin;
 impl Plugin for GoldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Gold>()
+            .init_resource::<Kills>()
             .init_resource::<DebugStart>()
             .add_observer(drop_gold)
             .add_systems(OnEnter(Screen::Gameplay), fill_purse)
@@ -37,6 +42,9 @@ pub struct Gold(pub u32);
 #[derive(Component)]
 pub struct GoldPiece;
 
+#[derive(Resource, Default)]
+struct Kills(u32);
+
 fn fill_purse(start: Res<DebugStart>, mut gold: ResMut<Gold>) {
     *gold = Gold(start.gold);
 }
@@ -45,9 +53,14 @@ fn drop_gold(
     killed: On<Killed>,
     level: Res<Level>,
     enemies: Query<&Transform, With<Enemy>>,
+    mut kills: ResMut<Kills>,
     mut commands: Commands,
 ) {
     if let Ok(enemy_at) = enemies.get(killed.entity) {
+        kills.0 += 1;
+        if kills.0.is_multiple_of(KILLS_PER_PIECE_IN_A_PILE) {
+            return;
+        }
         let within_reach = level.clamp(enemy_at.translation.truncate(), player::RADIUS);
         commands.spawn(gold_piece(within_reach));
     }
@@ -63,6 +76,21 @@ pub fn gold_piece(position: Vec2) -> impl Bundle {
         Sprite::from_color(Color::srgb(0.85, 0.55, 0.1), Vec2::splat(2.0 * RADIUS)),
         Transform::from_translation(position.extend(BELOW_BODIES)),
     )
+}
+
+/// How many pieces the piles of a wave of `enemies` hold together: as many as its
+/// enemies do not leave behind.
+pub fn pieces_in_piles(enemies: u32) -> u32 {
+    enemies / KILLS_PER_PIECE_IN_A_PILE
+}
+
+/// So many complete pieces in a heap around `middle`, to spawn. They last as long as
+/// any [`gold_piece`].
+pub fn pile_of_gold(middle: Vec2, pieces: u32) -> impl Iterator<Item = impl Bundle> {
+    (0..pieces).map(move |index| {
+        let aside = Vec2::from_angle(index as f32 * GOLDEN_ANGLE);
+        gold_piece(middle + aside * PILE_SPREAD * (index as f32).sqrt())
+    })
 }
 
 fn pick_up(
@@ -275,6 +303,30 @@ mod tests {
         enter(&mut app, Screen::Gameplay);
         run_frames(&mut app, 1);
         assert_eq!(held(&app), 0);
+    }
+
+    #[test]
+    fn what_the_killed_leave_behind_and_the_piles_are_one_piece_for_every_enemy() {
+        for enemies in [33, 38, 78] {
+            let mut app = fight();
+            for _ in 0..enemies {
+                kill_enemy_at(&mut app, FAR);
+            }
+            let dropped = count::<GoldPiece>(&mut app) as u32;
+            assert_eq!(dropped + pieces_in_piles(enemies), enemies);
+        }
+    }
+
+    #[test]
+    fn a_pile_holds_its_pieces_close_together() {
+        let mut app = fight();
+        for piece in pile_of_gold(FAR, 7) {
+            app.world_mut().spawn(piece);
+        }
+        assert_eq!(count::<GoldPiece>(&mut app), 7);
+        put_player_at(&mut app, FAR);
+        run_frames(&mut app, 1);
+        assert_eq!(held(&app), 7);
     }
 
     #[test]

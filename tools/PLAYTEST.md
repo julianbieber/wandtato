@@ -112,7 +112,7 @@ A row shows the wave the run reached and whether it was won, then `kills/gold
 collected/health lost` for each wave.
 
 - **The same seed gives the same row** until the game changes. The seed decides the
-  maze and what the shop offers.
+  maze of every wave and what the shop offers.
 - **The mover plays sensibly, not well.** A run it wins can be won; one it loses may
   still be winnable.
 - It counts game time in steady frames, 60 to the second, and ignores the `WANDTATO_`

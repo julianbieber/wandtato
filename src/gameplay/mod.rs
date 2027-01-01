@@ -14,6 +14,7 @@ mod feedback;
 mod gold;
 mod hud;
 mod items;
+mod levels;
 mod light;
 mod looks;
 mod matter;
@@ -110,12 +111,12 @@ fn add_rules(app: &mut App) {
     add_run_flow(app);
     limit_frame_length(app);
     app.add_plugins((
-        arena::raise_walls,
         bag::BagPlugin,
         bolt::BoltPlugin,
         combat::CombatPlugin,
         enemy::EnemyPlugin,
         gold::GoldPlugin,
+        levels::open_levels,
         player::PlayerPlugin,
         projectile::ProjectilePlugin,
         shop::ShopPlugin,

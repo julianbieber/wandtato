@@ -6,7 +6,7 @@ use bevy::{
     window::PrimaryWindow,
 };
 
-use super::{Step, arena::frame, player::Player};
+use super::{Phase, Step, arena::frame, levels::open_level, player::Player};
 
 /// The least a window shows of the world.
 pub const PICTURE: Vec2 = Vec2::new(1280.0, 720.0);
@@ -18,7 +18,7 @@ pub const LARGEST_PICTURE: Vec2 = Vec2::new(1360.0, 800.0);
 const OUT_OF_SIGHT: f32 = 100.0;
 const CATCH_UP_RATE: f32 = 8.0;
 
-/// Makes the one 2d camera follow the player. A run starts with the player in the
+/// Makes the one 2d camera follow the player. A wave starts with the player in the
 /// picture. Whatever is shown, menus included, keeps to the middle of a window that is
 /// too wide or too tall for [`LARGEST_PICTURE`], and the rest of the window is black.
 /// The UI shrinks with a picture that has less than one logical pixel to a unit.
@@ -26,7 +26,7 @@ pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(show_player)
+        app.add_systems(OnEnter(Phase::Fighting), show_player.after(open_level))
             .add_systems(Update, (fit_window, follow_player.after(Step::Move)));
     }
 }
@@ -84,14 +84,11 @@ fn used_part(window: UVec2) -> Option<Viewport> {
 type CameraBody<'w> = (&'w mut Transform, &'w Projection);
 
 fn show_player(
-    added: On<Add<Player>>,
-    players: Query<&Transform, Without<Camera2d>>,
+    player: Single<&Transform, (With<Player>, Without<Camera2d>)>,
     camera: Single<CameraBody, With<Camera2d>>,
 ) {
-    if let Ok(player) = players.get(added.entity) {
-        let (mut camera, projection) = camera.into_inner();
-        look_at(player.translation.truncate(), &mut camera, projection);
-    }
+    let (mut camera, projection) = camera.into_inner();
+    look_at(player.translation.truncate(), &mut camera, projection);
 }
 
 fn follow_player(
@@ -246,8 +243,15 @@ mod tests {
         put_player_at(&mut app, Vec2::new(900.0, 400.0));
         run_frames(&mut app, 50);
         app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(Phase::Lost);
+        run_frames(&mut app, 1);
+        app.world_mut()
             .resource_mut::<NextState<Screen>>()
             .set(Screen::Gameplay);
+        app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(Phase::Fighting);
         run_frames(&mut app, 1);
         assert_eq!(place::<Camera2d>(&mut app), place::<Player>(&mut app));
     }

@@ -14,8 +14,10 @@ use bevy::{
 };
 
 use super::{
+    Phase,
+    levels::open_level,
     light::{Lights, LitMaterial, lit_material},
-    maze::Maze,
+    maze::{Maze, Room},
 };
 use crate::screens::Screen;
 
@@ -46,7 +48,7 @@ const DEAD_GRASS: Srgba = Srgba::rgb(0.42, 0.39, 0.25);
 const STONE: Srgba = Srgba::rgb(0.41, 0.41, 0.42);
 const BANK: Srgba = Srgba::rgb(0.52, 0.47, 0.42);
 
-/// Lays the ground of a run. Needs a renderer and [`LightPlugin`].
+/// Lays the ground of every wave. Needs a renderer and [`LightPlugin`].
 ///
 /// [`LightPlugin`]: super::light::LightPlugin
 pub struct ArenaPlugin;
@@ -58,23 +60,6 @@ impl Plugin for ArenaPlugin {
     }
 }
 
-/// Gives every run a maze. Without it the level is one open field.
-pub fn raise_walls(app: &mut App) {
-    app.init_resource::<MazeSeed>()
-        .add_systems(OnEnter(Screen::Gameplay), enter_maze);
-}
-
-/// Decides the mazes of the coming runs. By default every run gets another one.
-#[derive(Resource, Clone, Copy, Default)]
-pub struct MazeSeed(pub Option<u64>);
-
-fn enter_maze(seed: Res<MazeSeed>, time: Res<Time<Real>>, mut level: ResMut<Level>) {
-    let seed = seed.0.unwrap_or(time.elapsed().as_nanos() as u64);
-    *level = Level {
-        maze: Some(Maze::new(seed, ARENA_SIZE, ABYSS)),
-    };
-}
-
 /// The shape of the level that is played. The default is one open field without walls.
 #[derive(Resource, Default)]
 pub struct Level {
@@ -82,11 +67,21 @@ pub struct Level {
 }
 
 impl Level {
+    /// The maze of `rooms` rooms that belongs to `seed`. For 6 to 24 rooms.
+    pub fn maze(seed: u64, rooms: usize) -> Self {
+        Self {
+            maze: Some(Maze::new(seed, ARENA_SIZE, ABYSS, rooms)),
+        }
+    }
+
     #[cfg(test)]
     pub fn with_maze(seed: u64) -> Self {
-        Self {
-            maze: Some(Maze::new(seed, ARENA_SIZE, ABYSS)),
-        }
+        Self::maze(seed, 24)
+    }
+
+    /// The rooms of a maze. The open field has none.
+    pub fn rooms(&self) -> &[Room] {
+        self.maze.as_ref().map_or(&[], Maze::rooms)
     }
 
     #[cfg(test)]
@@ -175,7 +170,30 @@ pub fn frame(around: Vec2, size: Vec2) -> Rect {
 }
 
 fn lay_ground(app: &mut App) {
-    app.add_systems(OnEnter(Screen::Gameplay), spawn_ground.after(enter_maze));
+    app.add_systems(OnEnter(Screen::Gameplay), draw_earth)
+        .add_systems(OnEnter(Phase::Fighting), lay_level.after(open_level));
+}
+
+#[derive(Resource)]
+struct Earth {
+    slopes: Handle<Image>,
+    colors: Handle<Image>,
+}
+
+#[derive(Component)]
+struct Laid;
+
+fn draw_earth(
+    time: Res<Time<Real>>,
+    level: Res<Level>,
+    mut images: ResMut<Assets<Image>>,
+    mut commands: Commands,
+) {
+    let (slopes, colors) = Land::new(seed_of(&time), &level).draw_tile();
+    commands.insert_resource(Earth {
+        slopes: images.add(slopes),
+        colors: images.add(colors),
+    });
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -212,24 +230,33 @@ impl Material2d for Ground {
     }
 }
 
-fn spawn_ground(
+fn seed_of(time: &Time<Real>) -> u32 {
+    time.elapsed().as_nanos() as u32
+}
+
+fn lay_level(
     time: Res<Time<Real>>,
+    earth: Res<Earth>,
+    laid: Query<Entity, With<Laid>>,
     level: Res<Level>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Ground>>,
     mut commands: Commands,
 ) {
-    let land = Land::new(time.elapsed().as_nanos() as u32, &level);
-    let (slopes, colors) = land.draw_tile();
+    for before in &laid {
+        commands.entity(before).despawn();
+    }
+    let land = Land::new(seed_of(&time), &level);
     let (rim_slopes, rim_colors) = land.draw_rim();
     commands.spawn((
         DespawnOnExit(Screen::Gameplay),
+        Laid,
         Mesh2d(meshes.add(Rectangle::from_size(ARENA_SIZE + 2.0 * ABYSS))),
         MeshMaterial2d(materials.add(Ground {
             lights: Lights::default(),
-            slopes: images.add(slopes),
-            colors: images.add(colors),
+            slopes: earth.slopes.clone(),
+            colors: earth.colors.clone(),
             rim_slopes: images.add(rim_slopes),
             rim_colors: images.add(rim_colors),
             patches_from: land.patches_from().extend(0.0).extend(0.0),
@@ -477,7 +504,10 @@ mod tests {
     use super::*;
     use crate::gameplay::testing::{playing, run_frames};
 
-    fn laid(app: &mut App) -> (Vec<u8>, Vec<u8>) {
+    fn bytes_of<const N: usize>(
+        app: &mut App,
+        images: impl Fn(&Ground) -> [&Handle<Image>; N],
+    ) -> [Vec<u8>; N] {
         let ground = app
             .world_mut()
             .query::<&MeshMaterial2d<Ground>>()
@@ -485,11 +515,26 @@ mod tests {
             .unwrap()
             .0
             .clone();
-        let ground = app.world().resource::<Assets<Ground>>().get(&ground);
-        let images = app.world().resource::<Assets<Image>>();
-        let bytes = |image| images.get(image).unwrap().data.clone().unwrap();
-        let ground = ground.unwrap();
-        (bytes(&ground.slopes), bytes(&ground.colors))
+        let grounds = app.world().resource::<Assets<Ground>>();
+        let held = app.world().resource::<Assets<Image>>();
+        images(grounds.get(&ground).unwrap())
+            .map(|image| held.get(image).unwrap().data.clone().unwrap())
+    }
+
+    fn laid(app: &mut App) -> (Vec<u8>, Vec<u8>) {
+        let [slopes, colors] = bytes_of(app, |ground| [&ground.slopes, &ground.colors]);
+        (slopes, colors)
+    }
+
+    fn rock(app: &mut App) -> [Vec<u8>; 2] {
+        bytes_of(app, |ground| [&ground.rim_slopes, &ground.rim_colors])
+    }
+
+    fn go_to(app: &mut App, phase: Phase) {
+        app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(phase);
+        run_frames(app, 1);
     }
 
     fn with_ground() -> App {
@@ -581,13 +626,25 @@ mod tests {
         run_frames(&mut app, 2);
         assert!(laid(&mut app) == first);
 
+        go_to(&mut app, Phase::Lost);
         app.world_mut()
             .resource_mut::<NextState<Screen>>()
             .set(Screen::Gameplay);
-        run_frames(&mut app, 1);
+        go_to(&mut app, Phase::Fighting);
         let second = laid(&mut app);
         assert!(second.0 != first.0);
         assert!(second.1 != first.1);
+    }
+
+    #[test]
+    fn the_next_wave_shows_the_rock_of_its_own_level_on_the_same_earth() {
+        let mut app = with_ground();
+        let (earth, rock) = (laid(&mut app), rock(&mut app));
+        go_to(&mut app, Phase::Break);
+        app.insert_resource(Level::with_maze(1));
+        go_to(&mut app, Phase::Fighting);
+        assert!(laid(&mut app) == earth);
+        assert!(self::rock(&mut app) != rock);
     }
 
     #[test]
