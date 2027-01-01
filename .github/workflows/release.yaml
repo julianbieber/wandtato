@@ -1,0 +1,192 @@
+# Releases a version of the game: started by hand with a version number, it
+# builds the game for every desktop platform and publishes the packages together.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version number in the format `v1.2.3`"
+        required: true
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  check-version:
+    name: Check version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check that the version is well-formed and new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ ${VERSION} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'${VERSION}' is not a version number in the format v1.2.3"
+            exit 1
+          fi
+          tags=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${VERSION}" --jq '.[].ref')
+          if grep -qxF "refs/tags/${VERSION}" <<<"${tags}"; then
+            echo "::error::${VERSION} exists already"
+            exit 1
+          fi
+
+  build:
+    name: Build for ${{ matrix.platform }}
+    needs: check-version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+            targets: x86_64-unknown-linux-gnu
+            package: wandtato-linux.zip
+          - platform: windows
+            runner: windows-latest
+            targets: x86_64-pc-windows-msvc
+            package: wandtato-windows.zip
+          - platform: macos
+            runner: macos-latest
+            targets: x86_64-apple-darwin aarch64-apple-darwin
+            package: wandtato-macos.dmg
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: extractions/setup-just@v3
+        if: matrix.platform == 'linux'
+
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+          rustflags: ""
+
+      - name: Install build dependencies
+        if: matrix.platform == 'linux'
+        run: just deps
+
+      - name: Build
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          for target in ${TARGETS}; do
+            rustup target add "${target}"
+            cargo build --locked --release --target "${target}"
+          done
+
+      - name: Package for Linux
+        if: matrix.platform == 'linux'
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.targets }}
+        run: |
+          mkdir wandtato
+          cp "target/${TARGET}/release/wandtato" wandtato/
+          zip --recurse-paths "${PACKAGE}" wandtato
+
+      - name: Package for Windows
+        if: matrix.platform == 'windows'
+        env:
+          PACKAGE: ${{ matrix.package }}
+          TARGET: ${{ matrix.targets }}
+        run: |
+          mkdir wandtato
+          cp "target/${TARGET}/release/wandtato.exe" wandtato/
+          7z a "${PACKAGE}" wandtato
+
+      - name: Package for macOS
+        if: matrix.platform == 'macos'
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          contents=image/Wandtato.app/Contents
+          mkdir -p "${contents}/MacOS"
+          lipo -create -output "${contents}/MacOS/wandtato" target/*-apple-darwin/release/wandtato
+          cat >"${contents}/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleDisplayName</key>
+            <string>Wandtato</string>
+            <key>CFBundleExecutable</key>
+            <string>wandtato</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.github.julianbieber.wandtato</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>Wandtato</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION#v}</string>
+            <key>CFBundleSupportedPlatforms</key>
+            <array>
+              <string>MacOSX</string>
+            </array>
+            <key>CFBundleVersion</key>
+            <string>${VERSION#v}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>11.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "${contents}/Info.plist"
+          ln -s /Applications image/Applications
+          hdiutil create -fs HFS+ -volname Wandtato -srcfolder image "${PACKAGE}"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: ${{ matrix.package }}
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "${VERSION}" packages/* --target "${GITHUB_SHA}" --title "${VERSION}" --notes ""
