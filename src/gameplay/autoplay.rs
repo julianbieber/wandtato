@@ -10,7 +10,7 @@ use bevy::{
 
 use super::{
     Phase, add_rules,
-    arena::clamp_to_arena,
+    arena::{Level, MazeSeed},
     bag::Bag,
     bolt::Bolt,
     combat::{Health, Killed, Radius},
@@ -22,6 +22,7 @@ use super::{
     spell::Spell,
     wand::Wand,
     waves::WAVES,
+    ways::Ways,
 };
 use crate::screens::Screen;
 
@@ -95,6 +96,7 @@ fn run_of(player: Autoplayer, seed: u64) -> App {
         )))
         .init_resource::<ButtonInput<KeyCode>>()
         .insert_resource(OfferSeed::new(seed))
+        .insert_resource(MazeSeed(Some(seed)))
         .insert_state(Screen::Gameplay);
     add_rules(&mut app);
     add_player(player, &mut app);
@@ -126,21 +128,32 @@ fn start_next_wave(mut next: ResMut<NextState<Phase>>) {
 }
 
 fn steer(
+    level: Res<Level>,
+    ways: Res<Ways>,
     player: Single<(&Transform, &Radius, &Stats), With<Player>>,
     threats: Query<(&Transform, &Radius), Or<(With<Enemy>, With<Bolt>)>>,
     pieces: Query<&Transform, With<GoldPiece>>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
 ) {
     let (at, radius, stats) = *player;
+    let at = at.translation.truncate();
+    let nearest_gold = pieces
+        .iter()
+        .map(|piece| piece.translation.truncate())
+        .filter_map(|piece| Some((ways.length(&level, piece)?, piece)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, piece)| piece);
     let view = View {
-        at: at.translation.truncate(),
+        level: &level,
+        at,
         radius: radius.0,
         speed: stats.speed,
         threats: threats
             .iter()
             .map(|(at, radius)| (at.translation.truncate(), radius.0))
+            .filter(|(threat, _)| level.has_free_line(at, *threat, 0.0))
             .collect(),
-        gold: pieces.iter().map(|at| at.translation.truncate()).collect(),
+        goal: nearest_gold.and_then(|gold| ways.step_from_player(&level, gold, radius.0)),
     };
     keys.release_all();
     for key in view.best_keys() {
@@ -148,15 +161,16 @@ fn steer(
     }
 }
 
-struct View {
+struct View<'a> {
+    level: &'a Level,
     at: Vec2,
     radius: f32,
     speed: f32,
     threats: Vec<(Vec2, f32)>,
-    gold: Vec<Vec2>,
+    goal: Option<Vec2>,
 }
 
-impl View {
+impl View<'_> {
     fn best_keys(&self) -> &'static [KeyCode] {
         const CHOICES: [(&[KeyCode], Vec2); 9] = [
             (&[], Vec2::ZERO),
@@ -181,10 +195,10 @@ impl View {
             .iter()
             .map(|seconds| {
                 let there = self.at + direction * self.speed * *seconds;
-                self.danger_at(clamp_to_arena(there, self.radius))
+                self.danger_at(self.level.walk(self.at, there, self.radius))
             })
             .sum();
-        danger - GOLD_PULL * direction.dot(self.towards_gold())
+        danger - GOLD_PULL * direction.dot(self.towards_goal())
     }
 
     fn danger_at(&self, there: Vec2) -> f32 {
@@ -196,16 +210,13 @@ impl View {
                 (WARY_DISTANCE / gap).powi(2)
             })
             .sum();
-        let into_margin = (there - clamp_to_arena(there, WALL_MARGIN)).abs();
-        threats + into_margin.element_sum() / WALL_MARGIN * WALL_DREAD
+        let into_margin = (WALL_MARGIN - self.level.clearance(there)).max(0.0);
+        threats + into_margin / WALL_MARGIN * WALL_DREAD
     }
 
-    fn towards_gold(&self) -> Vec2 {
-        self.gold
-            .iter()
-            .map(|piece| *piece - self.at)
-            .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
-            .map_or(Vec2::ZERO, Vec2::normalize_or_zero)
+    fn towards_goal(&self) -> Vec2 {
+        self.goal
+            .map_or(Vec2::ZERO, |goal| (goal - self.at).normalize_or_zero())
     }
 }
 
@@ -335,13 +346,14 @@ mod tests {
     use super::*;
     use crate::gameplay::{combat::Hit, enemy::enemy, testing::run_frames};
 
-    fn open_field() -> View {
+    fn open_field(level: &Level) -> View<'_> {
         View {
+            level,
             at: Vec2::ZERO,
             radius: 16.0,
             speed: 260.0,
             threats: Vec::new(),
-            gold: Vec::new(),
+            goal: None,
         }
     }
 
@@ -391,29 +403,32 @@ mod tests {
 
     #[test]
     fn a_mover_steps_away_from_an_enemy() {
+        let level = Level::default();
         let view = View {
             threats: vec![(Vec2::new(60.0, 0.0), 12.0)],
-            ..open_field()
+            ..open_field(&level)
         };
         let keys = view.best_keys();
         assert!(keys.contains(&LEFT), "{keys:?}");
     }
 
     #[test]
-    fn a_mover_walks_to_the_nearest_gold() {
+    fn a_mover_walks_to_its_goal() {
+        let level = Level::default();
         let view = View {
-            gold: vec![Vec2::new(0.0, -200.0), Vec2::new(300.0, 0.0)],
-            ..open_field()
+            goal: Some(Vec2::new(0.0, -200.0)),
+            ..open_field(&level)
         };
         assert_eq!(view.best_keys(), [DOWN]);
     }
 
     #[test]
     fn a_mover_leaves_gold_beside_an_enemy() {
+        let level = Level::default();
         let view = View {
-            gold: vec![Vec2::new(60.0, 0.0)],
+            goal: Some(Vec2::new(60.0, 0.0)),
             threats: vec![(Vec2::new(60.0, 0.0), 12.0)],
-            ..open_field()
+            ..open_field(&level)
         };
         let keys = view.best_keys();
         assert!(!keys.contains(&RIGHT), "{keys:?}");
@@ -422,7 +437,7 @@ mod tests {
     #[test]
     fn a_mover_moves_by_holding_keys() {
         let mut app = run_of(Autoplayer::Mover, 1);
-        run_frames(&mut app, 300);
+        run_frames(&mut app, 900);
         let player = player(&mut app);
         let at = app.world().get::<Transform>(player).unwrap().translation;
         assert_ne!(at.truncate(), Vec2::ZERO);
@@ -519,5 +534,29 @@ mod tests {
         let row = report.to_string();
         let cells: Vec<&str> = row.split_whitespace().collect();
         assert_eq!(cells, ["mover", "7", "2", "lost", "30/12/100", "30/12/100"]);
+    }
+
+    #[test]
+    fn a_mover_walks_through_the_maze_to_gold_in_another_room() {
+        for seed in 1..4 {
+            let mut app = run_of(Autoplayer::Mover, seed);
+            app.update();
+            let level = app.world().resource::<Level>();
+            let far = level.clamp(Vec2::new(1000.0, 500.0), 16.0);
+            assert!(!level.has_free_line(Vec2::ZERO, far, 0.0));
+            let piece = app
+                .world_mut()
+                .spawn(crate::gameplay::gold::gold_piece(far));
+            let piece = piece.id();
+            for _ in 0..1500 {
+                let mut enemies = app.world_mut().query_filtered::<Entity, With<Enemy>>();
+                let enemies: Vec<Entity> = enemies.iter(app.world()).collect();
+                for enemy in enemies {
+                    app.world_mut().despawn(enemy);
+                }
+                app.update();
+            }
+            assert!(app.world().get_entity(piece).is_err(), "seed {seed}");
+        }
     }
 }

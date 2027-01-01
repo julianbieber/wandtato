@@ -5,13 +5,13 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
-    arena::clamp_to_arena,
+    arena::Level,
     combat::{Health, Killed, Radius},
     hud::HealthReadout,
 };
 use crate::screens::Screen;
 
-const RADIUS: f32 = 16.0;
+pub const RADIUS: f32 = 16.0;
 const SPEED: f32 = 260.0;
 const HEALTH: f32 = 100.0;
 
@@ -63,13 +63,15 @@ fn spawn_player(mut commands: Commands) {
 }
 
 fn move_player(
+    level: Res<Level>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     player: Single<(&mut Transform, &Stats), With<Player>>,
 ) {
     let (mut at, stats) = player.into_inner();
     let step = direction(&keys) * stats.speed * time.delta_secs();
-    let target = clamp_to_arena(at.translation.truncate() + step, RADIUS);
+    let from = at.translation.truncate();
+    let target = level.walk(from, from + step, RADIUS);
     at.translation = target.extend(at.translation.z);
 }
 
@@ -112,6 +114,7 @@ fn update_health_readout(
 mod tests {
     use super::*;
     use crate::gameplay::{
+        arena::Level,
         combat::{CombatPlugin, Hit},
         hud::HudPlugin,
         testing::{FRAME, count, playing, run_frames},
@@ -174,7 +177,7 @@ mod tests {
     fn the_arena_edge_stops_the_player() {
         let mut app = playing(PlayerPlugin);
         hold(&mut app, &[KeyCode::KeyD], 100);
-        let furthest = clamp_to_arena(Vec2::new(1e6, 0.0), RADIUS);
+        let furthest = Level::default().clamp(Vec2::new(1e6, 0.0), RADIUS);
         assert_eq!(position(&mut app), furthest);
     }
 
@@ -210,5 +213,23 @@ mod tests {
         };
         assert_eq!(hit(60.0), ("Health 40/100".into(), Phase::Fighting));
         assert_eq!(hit(60.0), ("Health 0/100".into(), Phase::Lost));
+    }
+
+    #[test]
+    fn a_wall_stops_the_player_and_an_opening_lets_them_through() {
+        for (y, furthest) in [(0.0, 84.0), (250.0, 200.0)] {
+            let mut app = playing(PlayerPlugin);
+            app.insert_resource(Level::with_a_wall_from_100_to_160_open_around_y_250());
+            app.world_mut()
+                .query_filtered::<&mut Transform, With<Player>>()
+                .single_mut(app.world_mut())
+                .unwrap()
+                .translation
+                .y = y;
+            hold(&mut app, &[KeyCode::KeyD], 20);
+            let x = position(&mut app).x;
+            assert!(x > furthest - 1.0, "{x} at {y}");
+            assert_eq!(x > 100.0, y > 0.0);
+        }
     }
 }

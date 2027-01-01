@@ -1,4 +1,4 @@
-//! Projectiles in flight, and what they do to the enemies and arena edges they meet.
+//! Projectiles in flight, and what they do to the enemies and walls they meet.
 
 use std::time::Duration;
 
@@ -6,7 +6,7 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
-    arena::clamp_to_arena,
+    arena::Level,
     camera::battlefield,
     combat::{Hit, Radius, first_within, touching},
     enemy::{Enemy, WalkedFrom},
@@ -32,7 +32,7 @@ impl Plugin for ProjectilePlugin {
             Update,
             (
                 (fly, burn_out).in_set(Step::Move),
-                (strike, meet_edges, leave_battlefield)
+                (strike, meet_walls, leave_battlefield)
                     .chain()
                     .in_set(Step::Collide),
             ),
@@ -92,8 +92,8 @@ impl Explosion {
     }
 }
 
-/// A complete projectile to spawn at `position`, lasting until it is spent, leaves
-/// the arena or the [`battlefield`], or the fight ends.
+/// A complete projectile to spawn at `position`, lasting until it is spent on an enemy
+/// or a wall, leaves the [`battlefield`], or the fight ends.
 pub fn projectile(projectile: Projectile, position: Vec2) -> impl Bundle {
     let radius = projectile.shot.radius;
     (
@@ -106,14 +106,21 @@ pub fn projectile(projectile: Projectile, position: Vec2) -> impl Bundle {
     )
 }
 
-/// Sends `shots` off side by side, centred on `from`. `direction` has to be a unit
-/// vector.
-pub fn release(shots: Vec<Shot>, from: Vec2, direction: Vec2, commands: &mut Commands) {
+/// Sends `shots` off side by side, centred on `from`, closer together where a wall is
+/// near. `direction` has to be a unit vector.
+pub fn release(
+    shots: Vec<Shot>,
+    from: Vec2,
+    direction: Vec2,
+    level: &Level,
+    commands: &mut Commands,
+) {
     let count = shots.len();
     for (index, shot) in shots.into_iter().enumerate() {
+        let beside = from + direction.perp() * abreast(index, count);
         commands.spawn(projectile(
             Projectile::new(shot, direction),
-            from + direction.perp() * abreast(index, count),
+            level.walk(from, beside, 0.0),
         ));
     }
 }
@@ -135,10 +142,17 @@ fn explosion(blast: f32, position: Vec2) -> impl Bundle {
     )
 }
 
-fn fly(time: Res<Time>, mut projectiles: Query<(&mut Transform, &mut Projectile)>) {
+fn fly(
+    time: Res<Time>,
+    level: Res<Level>,
+    mut projectiles: Query<(&mut Transform, &mut Projectile)>,
+) {
     for (mut transform, mut projectile) in &mut projectiles {
-        projectile.flown_from = Some(transform.translation.truncate());
-        transform.translation += (projectile.velocity * time.delta_secs()).extend(0.0);
+        let from = transform.translation.truncate();
+        projectile.flown_from = Some(from);
+        let to = from + projectile.velocity * time.delta_secs();
+        let at = level.wall_between(from, to).unwrap_or(to);
+        transform.translation = at.extend(transform.translation.z);
     }
 }
 
@@ -168,7 +182,7 @@ type Enemies<'w, 's> = Query<
 >;
 
 struct Impact {
-    enemy: Entity,
+    enemy: Option<Entity>,
     at: Vec2,
     normal: Vec2,
 }
@@ -176,6 +190,7 @@ struct Impact {
 fn strike(
     mut projectiles: Query<(Entity, &mut Transform, &Radius, &mut Projectile), Without<Enemy>>,
     enemies: Enemies,
+    level: Res<Level>,
     mut commands: Commands,
 ) {
     for (entity, mut transform, radius, mut projectile) in &mut projectiles {
@@ -183,7 +198,7 @@ fn strike(
             continue;
         };
         transform.translation = impact.at.extend(transform.translation.z);
-        if !land(&mut projectile, &impact, &enemies, &mut commands) {
+        if !land(&mut projectile, &impact, &enemies, &level, &mut commands) {
             commands.entity(entity).despawn();
         }
     }
@@ -208,7 +223,7 @@ fn first_impact(
             let part = first_within(radius.0 + enemy_radius.0, from, to)?;
             let offset = from.lerp(to, part);
             let impact = Impact {
-                enemy,
+                enemy: Some(enemy),
                 at: enemy_at + offset * DEPTH_OF_IMPACT,
                 normal: offset.normalize_or(-projectile.velocity.normalize_or_zero()),
             };
@@ -222,6 +237,7 @@ fn land(
     projectile: &mut Projectile,
     impact: &Impact,
     enemies: &Enemies,
+    level: &Level,
     commands: &mut Commands,
 ) -> bool {
     let Shot { damage, blast, .. } = projectile.shot;
@@ -229,45 +245,54 @@ fn land(
         commands.spawn(explosion(blast, impact.at));
         let centre = Transform::from_translation(impact.at.extend(0.0));
         for (entity, enemy_at, enemy_radius, _) in enemies {
-            if touching(&centre, Radius(blast), enemy_at, *enemy_radius) {
+            let is_open = level.has_free_line(impact.at, enemy_at.translation.truncate(), 0.0);
+            if is_open && touching(&centre, Radius(blast), enemy_at, *enemy_radius) {
                 commands.trigger(Hit { entity, damage });
             }
         }
-    } else {
-        commands.trigger(Hit {
-            entity: impact.enemy,
-            damage,
-        });
+    } else if let Some(entity) = impact.enemy {
+        commands.trigger(Hit { entity, damage });
     }
 
-    let direction = projectile.velocity.normalize_or(Vec2::X);
+    let direction = match impact.enemy {
+        Some(_) => projectile.velocity,
+        None => projectile.velocity.reflect(impact.normal),
+    }
+    .normalize_or(Vec2::X);
     let (explosive, flying): (Vec<Shot>, Vec<Shot>) = projectile
         .shot
         .on_hit
         .iter()
         .cloned()
         .partition(|shot| shot.blast > 0.0);
-    release(flying, impact.at, direction, commands);
+    release(flying, impact.at, direction, level, commands);
     for shot in explosive {
         let mut bomb = Projectile::new(shot, direction);
-        if land(&mut bomb, impact, enemies, commands) {
+        if land(&mut bomb, impact, enemies, level, commands) {
             commands.spawn(self::projectile(bomb, impact.at));
         }
     }
-    projectile.bounce(impact.normal, Some(impact.enemy))
+    projectile.bounce(impact.normal, impact.enemy)
 }
 
-fn meet_edges(
+fn meet_walls(
     mut projectiles: Query<(Entity, &mut Transform, &mut Projectile)>,
+    enemies: Enemies,
+    level: Res<Level>,
     mut commands: Commands,
 ) {
     for (entity, mut transform, mut projectile) in &mut projectiles {
         let position = transform.translation.truncate();
-        let inside = clamp_to_arena(position, 0.0);
+        let inside = level.clamp(position, 0.0);
         if inside == position {
             continue;
         }
-        if projectile.bounce((inside - position).normalize_or_zero(), None) {
+        let impact = Impact {
+            enemy: None,
+            at: inside,
+            normal: (inside - position).normalize_or_zero(),
+        };
+        if land(&mut projectile, &impact, &enemies, &level, &mut commands) {
             transform.translation = inside.extend(transform.translation.z);
         } else {
             commands.entity(entity).despawn();
@@ -532,5 +557,79 @@ mod tests {
         assert_eq!(count::<Projectile>(&mut app), 1);
         run_frames(&mut app, 1);
         assert_eq!(count::<Projectile>(&mut app), 0);
+    }
+
+    fn walled() -> App {
+        let mut app = playing((CombatPlugin, ProjectilePlugin));
+        app.insert_resource(Level::with_a_wall_from_100_to_160_open_around_y_250());
+        app
+    }
+
+    #[test]
+    fn a_projectile_flies_through_an_opening_but_not_through_a_wall() {
+        for speed in [300.0, 600.0, 5000.0] {
+            for (y, left) in [(0.0, 10.0), (250.0, 6.0)] {
+                let mut app = walled();
+                let target = app
+                    .world_mut()
+                    .spawn(enemy(STILL, 10.0, Vec2::new(220.0, y)))
+                    .id();
+                let shot = Shot { speed, ..PLAIN };
+                app.world_mut()
+                    .spawn(projectile(Projectile::new(shot, Vec2::X), Vec2::Y * y));
+                run_frames(&mut app, 8);
+                assert_eq!(health(&app, target), left, "at {y} with {speed}");
+                assert_eq!(count::<Projectile>(&mut app), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_bomb_goes_off_at_a_wall_and_hurts_nobody_behind_it() {
+        let bomb = Shot {
+            blast: 100.0,
+            ..PLAIN
+        };
+        let trigger = Shot {
+            on_hit: vec![bomb.clone()],
+            ..PLAIN
+        };
+        for shot in [bomb, trigger] {
+            let mut app = walled();
+            let behind = enemy_at(&mut app, 10.0, 172.0);
+            let before = app
+                .world_mut()
+                .spawn(enemy(STILL, 10.0, Vec2::new(60.0, 50.0)))
+                .id();
+            launch(&mut app, shot, Vec2::X);
+            run_frames(&mut app, 3);
+            assert_eq!(count::<Explosion>(&mut app), 1);
+            assert_eq!(health(&app, before), 6.0);
+            assert_eq!(health(&app, behind), 10.0);
+        }
+    }
+
+    #[test]
+    fn a_shot_carried_to_a_wall_flies_back_from_it() {
+        let mut app = walled();
+        let trigger = Shot {
+            on_hit: vec![PLAIN],
+            ..PLAIN
+        };
+        launch(&mut app, trigger, Vec2::X);
+        run_frames(&mut app, 3);
+        assert!(velocity(&mut app).distance(Vec2::new(-500.0, 0.0)) < 1.0);
+    }
+
+    #[test]
+    fn a_bouncing_projectile_ricochets_off_a_wall() {
+        let mut app = walled();
+        let bouncy = Shot {
+            bounces: 1,
+            ..PLAIN
+        };
+        launch(&mut app, bouncy, Vec2::new(0.8, 0.6));
+        run_frames(&mut app, 3);
+        assert!(velocity(&mut app).distance(Vec2::new(-400.0, 300.0)) < 1.0);
     }
 }

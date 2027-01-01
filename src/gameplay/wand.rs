@@ -1,4 +1,4 @@
-//! Wands: they aim at the enemy nearest to the player and cast the spells in their
+//! Wands: they aim at the nearest enemy no wall protects and cast the spells in their
 //! slots on their own.
 
 use std::time::Duration;
@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 use super::{
     Step,
+    arena::Level,
     enemy::Enemy,
     player::Player,
     projectile::release,
@@ -15,6 +16,8 @@ use super::{
 
 /// The most wands the player may hold.
 pub const MOST_WANDS: usize = 3;
+
+const ROOM_FOR_A_SHOT: f32 = 4.0;
 
 pub struct WandPlugin;
 
@@ -184,13 +187,18 @@ fn equip_player(player: On<Add<Player>>, mut commands: Commands) {
 
 fn fire(
     time: Res<Time>,
+    level: Res<Level>,
     player: Single<&Transform, With<Player>>,
     enemies: Query<&Transform, With<Enemy>>,
     mut wands: Query<&mut Wand>,
     mut commands: Commands,
 ) {
     let from = player.translation.truncate();
-    let target = nearest(from, enemies.iter().map(|at| at.translation.truncate()));
+    let target = nearest(
+        &level,
+        from,
+        enemies.iter().map(|at| at.translation.truncate()),
+    );
     for mut wand in &mut wands {
         wand.pass_time(time.delta());
         let Some(target) = target else {
@@ -200,15 +208,19 @@ fn fire(
             continue;
         };
         let direction = (target - from).normalize_or(Vec2::X);
-        release(cast.shots, from, direction, &mut commands);
+        release(cast.shots, from, direction, &level, &mut commands);
     }
 }
 
-fn nearest(from: Vec2, targets: impl Iterator<Item = Vec2>) -> Option<Vec2> {
-    targets.min_by(|a, b| {
+fn nearest(level: &Level, from: Vec2, targets: impl Iterator<Item = Vec2>) -> Option<Vec2> {
+    let mut targets: Vec<Vec2> = targets.collect();
+    targets.sort_by(|a, b| {
         from.distance_squared(*a)
             .total_cmp(&from.distance_squared(*b))
-    })
+    });
+    targets
+        .into_iter()
+        .find(|target| level.has_free_line(from, *target, ROOM_FOR_A_SHOT))
 }
 
 #[cfg(test)]
@@ -233,8 +245,14 @@ mod tests {
     #[test]
     fn the_nearest_target_is_picked() {
         let targets = [Vec2::new(9.0, 0.0), Vec2::new(0.0, -3.0), Vec2::splat(5.0)];
-        assert_eq!(nearest(Vec2::ZERO, targets.into_iter()), Some(targets[1]));
-        assert_eq!(nearest(Vec2::ZERO, std::iter::empty()), None);
+        assert_eq!(
+            nearest(&Level::default(), Vec2::ZERO, targets.into_iter()),
+            Some(targets[1])
+        );
+        assert_eq!(
+            nearest(&Level::default(), Vec2::ZERO, std::iter::empty()),
+            None
+        );
     }
 
     fn wand(slots: &[Option<Spell>], mana: f32, max_mana: f32) -> Wand {
@@ -480,5 +498,17 @@ mod tests {
         assert_eq!(health(struck), 65.0);
         assert_eq!(health(beside), 75.0);
         assert_eq!(health(beyond), 100.0);
+    }
+
+    #[test]
+    fn a_target_behind_a_wall_is_left_for_one_that_can_be_hit() {
+        let level = Level::with_a_wall_from_100_to_160_open_around_y_250();
+        let behind = Vec2::new(200.0, 0.0);
+        let free = Vec2::new(-400.0, 0.0);
+        assert_eq!(
+            nearest(&level, Vec2::ZERO, [behind, free].into_iter()),
+            Some(free)
+        );
+        assert_eq!(nearest(&level, Vec2::ZERO, [behind].into_iter()), None);
     }
 }

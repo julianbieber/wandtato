@@ -4,11 +4,12 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
+    arena::Level,
     combat::{Killed, Radius, touching},
     debug_start::DebugStart,
     enemy::Enemy,
     hud::GoldReadout,
-    player::{Player, Stats},
+    player::{self, Player, Stats},
 };
 use crate::screens::Screen;
 
@@ -40,9 +41,15 @@ fn fill_purse(start: Res<DebugStart>, mut gold: ResMut<Gold>) {
     *gold = Gold(start.gold);
 }
 
-fn drop_gold(killed: On<Killed>, enemies: Query<&Transform, With<Enemy>>, mut commands: Commands) {
+fn drop_gold(
+    killed: On<Killed>,
+    level: Res<Level>,
+    enemies: Query<&Transform, With<Enemy>>,
+    mut commands: Commands,
+) {
     if let Ok(enemy_at) = enemies.get(killed.entity) {
-        commands.spawn(gold_piece(enemy_at.translation.truncate()));
+        let within_reach = level.clamp(enemy_at.translation.truncate(), player::RADIUS);
+        commands.spawn(gold_piece(within_reach));
     }
 }
 
@@ -81,7 +88,6 @@ fn update_gold_readout(gold: Res<Gold>, mut readout: Single<&mut Text, With<Gold
 mod tests {
     use super::*;
     use crate::gameplay::{
-        arena::clamp_to_arena,
         combat::{CombatPlugin, Health, Hit},
         enemy::{EnemyPlugin, enemy},
         hud::HudPlugin,
@@ -199,11 +205,11 @@ mod tests {
     #[test]
     fn gold_dropped_in_a_corner_is_within_reach() {
         let mut app = fight();
-        let corner = clamp_to_arena(Vec2::splat(1e6), 0.0);
+        let corner = Level::default().clamp(Vec2::splat(1e6), 0.0);
         kill_enemy_at(&mut app, corner);
         let player = player(&mut app);
         let radius = app.world().get::<Radius>(player).unwrap().0;
-        put_player_at(&mut app, clamp_to_arena(corner, radius));
+        put_player_at(&mut app, Level::default().clamp(corner, radius));
         run_frames(&mut app, 1);
         assert_eq!(held(&app), PIECE_VALUE);
     }
@@ -269,5 +275,21 @@ mod tests {
         enter(&mut app, Screen::Gameplay);
         run_frames(&mut app, 1);
         assert_eq!(held(&app), 0);
+    }
+
+    #[test]
+    fn gold_dropped_at_a_wall_lies_where_the_player_can_stand() {
+        let mut app = fight();
+        app.insert_resource(Level::with_a_wall_from_100_to_160_open_around_y_250());
+        kill_enemy_at(&mut app, Vec2::new(110.0, 0.0));
+        let piece = app
+            .world_mut()
+            .query_filtered::<&Transform, With<GoldPiece>>()
+            .single(app.world())
+            .unwrap()
+            .translation
+            .truncate();
+        let level = app.world().resource::<Level>();
+        assert!(level.has_room(piece, player::RADIUS), "{piece}");
     }
 }

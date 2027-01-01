@@ -1,4 +1,4 @@
-//! Enemies: bodies that come after the player and hurt them.
+//! Enemies: bodies that find their way to the player and hurt them.
 
 use std::time::Duration;
 
@@ -6,10 +6,11 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
-    arena::clamp_to_arena,
-    bolt::bolt,
+    arena::Level,
+    bolt::{self, bolt},
     combat::{Health, Hit, Killed, Radius, touching},
-    player::Player,
+    player::{self, Player},
+    ways::{Ways, find_ways, keep_ways},
 };
 
 const BITE_PAUSE: Duration = Duration::from_millis(500);
@@ -17,18 +18,22 @@ const SPIT_PAUSE: Duration = Duration::from_secs(2);
 const SPITTER_DISTANCE: f32 = 250.0;
 const SPIT_RANGE: f32 = SPITTER_DISTANCE + 10.0;
 const SHOVING_ROUNDS: usize = 8;
+const GRAZE: f32 = 2.0;
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
 pub struct EnemyPlugin;
 
 impl Plugin for EnemyPlugin {
     fn build(&self, app: &mut App) {
+        keep_ways(app);
         app.add_observer(remove_killed)
             .add_observer(arm_spitter)
             .add_systems(
                 Update,
                 (
-                    (chase, keep_apart).chain().in_set(Step::Move),
+                    (chase.after(find_ways), keep_apart)
+                        .chain()
+                        .in_set(Step::Move),
                     spit.in_set(Step::Fire),
                     bite.in_set(Step::Collide),
                 ),
@@ -148,16 +153,45 @@ fn arm_spitter(added: On<Add<Kind>>, kinds: Query<&Kind>, mut commands: Commands
 fn chase(
     time: Res<Time>,
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<(&mut Transform, &mut WalkedFrom, &Enemy, Has<Spitter>)>,
+    level: Res<Level>,
+    ways: Res<Ways>,
+    mut enemies: Query<(
+        &mut Transform,
+        &mut WalkedFrom,
+        &Enemy,
+        &Radius,
+        Has<Spitter>,
+    )>,
 ) {
     let target = player.translation.truncate();
-    for (mut transform, mut walked_from, enemy, is_spitter) in &mut enemies {
-        let position = transform.translation.truncate();
-        walked_from.0 = position;
-        let left = (position.distance(target) - kept_distance(is_spitter)).max(0.0);
-        let next = position.move_towards(target, left.min(enemy.speed * time.delta_secs()));
-        transform.translation = next.extend(transform.translation.z);
+    for (mut transform, mut walked_from, enemy, radius, is_spitter) in &mut enemies {
+        let from = transform.translation.truncate();
+        walked_from.0 = from;
+        let step = enemy.speed * time.delta_secs();
+        let left = from.distance(target) - kept_distance(is_spitter);
+        let to = if is_spitter && left <= 0.0 && can_be_spat_at(&level, target, from) {
+            from
+        } else if can_reach_straight(&level, target, from, radius.0) {
+            from.move_towards(target, step.min(left.max(0.0)))
+        } else {
+            let next = ways
+                .step_to_player(&level, from, radius.0)
+                .unwrap_or(target);
+            from.move_towards(next, step)
+        };
+        transform.translation = level
+            .walk(from, to, radius.0)
+            .extend(transform.translation.z);
     }
+}
+
+fn can_be_spat_at(level: &Level, player: Vec2, from: Vec2) -> bool {
+    level.has_free_line(from, player, bolt::RADIUS)
+}
+
+fn can_reach_straight(level: &Level, player: Vec2, from: Vec2, radius: f32) -> bool {
+    let contact = player.move_towards(from, radius + player::RADIUS);
+    level.has_free_line(from, contact, radius - GRAZE)
 }
 
 fn kept_distance(is_spitter: bool) -> f32 {
@@ -183,6 +217,7 @@ impl Body {
 }
 
 fn keep_apart(
+    level: Res<Level>,
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
     mut enemies: Query<(&mut Transform, &Radius, Has<Spitter>), With<Enemy>>,
 ) {
@@ -196,9 +231,10 @@ fn keep_apart(
         })
         .collect();
     for _ in 0..SHOVING_ROUNDS {
+        let before: Vec<Vec2> = bodies.iter().map(|body| body.at).collect();
         shove_apart(&mut bodies, player);
-        for body in &mut bodies {
-            body.at = clamp_to_arena(body.at, body.radius);
+        for (body, before) in bodies.iter_mut().zip(before) {
+            body.at = level.walk(before, body.at, body.radius);
         }
     }
     for ((mut transform, ..), body) in enemies.iter_mut().zip(&bodies) {
@@ -227,6 +263,7 @@ fn shove_apart(bodies: &mut [Body], player: Vec2) {
 
 fn spit(
     time: Res<Time>,
+    level: Res<Level>,
     player: Single<&Transform, With<Player>>,
     mut spitters: Query<(&Transform, &Enemy, &mut Spitter)>,
     mut commands: Commands,
@@ -235,7 +272,8 @@ fn spit(
     for (transform, enemy, mut pause) in &mut spitters {
         let from = transform.translation.truncate();
         pause.0.tick(time.delta());
-        if pause.0.is_finished() && from.distance(target) <= SPIT_RANGE {
+        let is_in_range = from.distance(target) <= SPIT_RANGE;
+        if pause.0.is_finished() && is_in_range && can_be_spat_at(&level, target, from) {
             pause.0.reset();
             commands.spawn(bolt(enemy.damage, from, target));
         }
@@ -271,7 +309,7 @@ fn remove_killed(killed: On<Killed>, enemies: Query<(), With<Enemy>>, mut comman
 mod tests {
     use super::*;
     use crate::gameplay::{
-        arena::is_inside,
+        arena::Level,
         bolt::{Bolt, BoltPlugin},
         combat::CombatPlugin,
         player::PlayerPlugin,
@@ -462,14 +500,14 @@ mod tests {
 
     #[test]
     fn a_crowd_at_the_edge_stays_inside_the_arena() {
-        let corner = clamp_to_arena(Vec2::splat(1e6), 0.0);
+        let corner = Level::default().clamp(Vec2::splat(1e6), 0.0);
         let (mut app, entities) = arena_with_crowd(&[(Kind::Grunt, corner); 20]);
         for _ in 0..10 {
             run_frames(&mut app, 1);
             for &entity in &entities {
                 let at = position(&app, entity);
                 assert!(
-                    is_inside(at, Kind::Grunt.traits().radius),
+                    Level::default().has_room(at, Kind::Grunt.traits().radius),
                     "{at} is outside"
                 );
             }
@@ -544,5 +582,89 @@ mod tests {
         });
         run_frames(&mut app, 1);
         assert_eq!(count::<Enemy>(&mut app), 0);
+    }
+
+    fn place(app: &App, entity: Entity) -> Vec2 {
+        let transform = app.world().get::<Transform>(entity).unwrap();
+        transform.translation.truncate()
+    }
+
+    #[test]
+    fn every_kind_finds_its_way_to_the_player_through_the_opening() {
+        for kind in [Kind::Grunt, Kind::Runner, Kind::Brute, Kind::Spitter] {
+            let (mut app, entity) = arena_with(kind, Vec2::new(220.0, -60.0));
+            app.insert_resource(Level::with_a_wall_from_100_to_160_open_around_y_250());
+            let radius = kind.traits().radius;
+            let mut frames = 0;
+            while !has_arrived(&app, entity, kind) {
+                run_frames(&mut app, 1);
+                let level = app.world().resource::<Level>();
+                assert!(level.has_room(place(&app, entity), radius), "{kind:?}");
+                frames += 1;
+                assert!(frames < 400, "{kind:?} is stuck at {}", place(&app, entity));
+            }
+        }
+    }
+
+    fn has_arrived(app: &App, entity: Entity, kind: Kind) -> bool {
+        let at = place(app, entity);
+        let level = app.world().resource::<Level>();
+        match kind {
+            Kind::Spitter => can_be_spat_at(level, Vec2::ZERO, at),
+            _ => at.length() <= kind.traits().radius + player::RADIUS,
+        }
+    }
+
+    #[test]
+    fn a_crowd_reaches_the_player_through_a_maze_without_entering_the_rock() {
+        for seed in 0..4 {
+            let mut app = playing((CombatPlugin, PlayerPlugin, EnemyPlugin));
+            let level = Level::with_maze(seed);
+            let fast = Enemy {
+                speed: 200.0,
+                damage: 0.0,
+            };
+            let crowd: Vec<(Entity, f32)> = (0..40)
+                .map(|index| {
+                    let kind = [Kind::Grunt, Kind::Runner, Kind::Brute][index % 3];
+                    let wide = Vec2::from_angle(index as f32 * GOLDEN_ANGLE) * 900.0;
+                    let at = level.clamp(wide, kind.traits().radius);
+                    let enemy = enemy_of_kind(kind, fast, 10.0, at);
+                    (app.world_mut().spawn(enemy).id(), kind.traits().radius)
+                })
+                .collect();
+            app.insert_resource(level);
+            for _ in 0..600 {
+                run_frames(&mut app, 1);
+                let level = app.world().resource::<Level>();
+                for &(enemy, radius) in &crowd {
+                    let at = place(&app, enemy);
+                    assert!(level.has_room(at, radius), "seed {seed}: {at}");
+                }
+            }
+            for &(enemy, _) in &crowd {
+                let at = place(&app, enemy);
+                assert!(at.length() < 260.0, "seed {seed}: one is left at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_spitter_behind_a_wall_does_not_spit() {
+        for (wall, bolts) in [(true, 0), (false, 1)] {
+            let mut app = playing((PlayerPlugin, EnemyPlugin, BoltPlugin));
+            if wall {
+                app.insert_resource(Level::with_a_wall_from_100_to_160_open_around_y_250());
+            }
+            let still = Enemy {
+                speed: 0.0,
+                damage: 1.0,
+            };
+            let at = Vec2::new(220.0, 0.0);
+            app.world_mut()
+                .spawn(enemy_of_kind(Kind::Spitter, still, 10.0, at));
+            run_frames(&mut app, 22);
+            assert_eq!(count::<Bolt>(&mut app), bolts);
+        }
     }
 }

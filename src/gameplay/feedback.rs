@@ -234,6 +234,7 @@ mod tests {
     use super::*;
     use crate::gameplay::{
         Pause,
+        arena::Level,
         combat::CombatPlugin,
         enemy::{EnemyPlugin, enemy},
         player::PlayerPlugin,
@@ -307,7 +308,13 @@ mod tests {
         let mut app = fight();
         let target = enemy_at(&mut app, AT);
         let cast = next_cast(&[Some(Spell::Spark)], 0).unwrap();
-        release(cast.shots, AT, Vec2::X, &mut app.world_mut().commands());
+        release(
+            cast.shots,
+            AT,
+            Vec2::X,
+            &Level::default(),
+            &mut app.world_mut().commands(),
+        );
         run_frames(&mut app, 1);
         assert_eq!(color(&app, target), ENEMY_FLASH);
         let shown = numbers(&mut app);

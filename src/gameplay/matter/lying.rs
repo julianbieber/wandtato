@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{Grain, Matter};
-use crate::gameplay::arena::clamp_to_arena;
+use crate::gameplay::arena::Level;
 
 /// The width of a cell, which holds one grain beside the next.
 pub const CELL: f32 = 2.0;
@@ -105,14 +105,14 @@ impl Lying {
     /// taken: downhill, towards `heading` where it is equally steep, and off the top of a
     /// heap that is as high as can be. Returns the cell it
     /// came to lie in, or `None` if there was room nowhere near.
-    pub fn rest(&mut self, grain: Grain, at: Vec2, heading: Vec2) -> Option<IVec2> {
+    pub fn rest(&mut self, grain: Grain, at: Vec2, heading: Vec2, level: &Level) -> Option<IVec2> {
         let steepest = grain.matter.traits().steepest;
         let mut cell = cell_at(at);
         for _ in 0..MOST_ROLLS {
             let height = self.column(cell).height();
             let (lowest, below) = AROUND
                 .into_iter()
-                .filter(|step| is_inside(cell + step))
+                .filter(|step| is_inside(cell + step, level))
                 .map(|step| (self.column(cell + step).height(), step))
                 .min_by(|(a, to_a), (b, to_b)| {
                     let ahead = |step: &IVec2| step.as_vec2().normalize().dot(heading);
@@ -125,19 +125,19 @@ impl Lying {
             cell = if lowest < height {
                 cell + below
             } else {
-                self.nearest_room(cell)?
+                self.nearest_room(cell, level)?
             };
         }
         None
     }
 
-    fn nearest_room(&self, full: IVec2) -> Option<IVec2> {
+    fn nearest_room(&self, full: IVec2, level: &Level) -> Option<IVec2> {
         (1..=WIDEST_HEAP).find_map(|away| {
             let along = -away..=away;
             along
                 .flat_map(|by| [(by, away), (by, -away), (away, by), (-away, by)])
                 .map(|(x, y)| full + IVec2::new(x, y))
-                .filter(|cell| is_inside(*cell) && self.column(*cell).height() < HIGHEST)
+                .filter(|cell| is_inside(*cell, level) && self.column(*cell).height() < HIGHEST)
                 .min_by_key(|cell| cell.distance_squared(full))
         })
     }
@@ -199,9 +199,8 @@ pub fn centre_of(cell: IVec2) -> Vec2 {
     (cell.as_vec2() + 0.5) * CELL
 }
 
-fn is_inside(cell: IVec2) -> bool {
-    let centre = centre_of(cell);
-    clamp_to_arena(centre, 0.0) == centre
+fn is_inside(cell: IVec2, level: &Level) -> bool {
+    level.has_room(centre_of(cell), 0.0)
 }
 
 fn place(cell: IVec2) -> (IVec2, usize) {
@@ -223,7 +222,7 @@ mod tests {
     fn poured(matter: Matter, count: usize, at: Vec2) -> Lying {
         let mut lying = Lying::default();
         for _ in 0..count {
-            lying.rest(grain(matter), at, Vec2::X);
+            lying.rest(grain(matter), at, Vec2::X, &Level::default());
         }
         lying
     }
@@ -251,17 +250,19 @@ mod tests {
 
     #[test]
     fn a_heap_at_the_edge_stays_inside() {
-        let corner = clamp_to_arena(Vec2::splat(1e6), 0.0);
+        let corner = Level::default().clamp(Vec2::splat(1e6), 0.0);
         let lying = poured(Matter::Earth, 800, corner - 1.0);
         assert_eq!(lying.count(), 800);
-        assert!(lying.cells().all(is_inside));
+        assert!(lying.cells().all(|cell| is_inside(cell, &Level::default())));
     }
 
     #[test]
     fn the_grain_that_came_last_is_seen_and_the_first_goes_first() {
         let at = Vec2::ZERO;
         let mut lying = poured(Matter::Blood, 9, at);
-        let chip = lying.rest(grain(Matter::Chip), at, Vec2::X).unwrap();
+        let chip = lying
+            .rest(grain(Matter::Chip), at, Vec2::X, &Level::default())
+            .unwrap();
         assert_eq!(lying.column(chip).top(), Some(grain(Matter::Chip)));
         for left in (1..=9).rev() {
             lying.remove_oldest();

@@ -464,6 +464,7 @@ impl Quads {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gameplay::arena::Level;
     use crate::gameplay::matter::{Grain, lying::cell_at};
 
     fn seen_from(eye: Vec2, lying: &Lying) -> Window {
@@ -499,7 +500,7 @@ mod tests {
             shade: 3,
         };
         let mut lying = Lying::default();
-        lying.rest(grain, at, Vec2::X);
+        lying.rest(grain, at, Vec2::X, &Level::default());
         for eye in [Vec2::ZERO, Vec2::new(300.0, -150.0)] {
             let window = seen_from(eye, &lying);
             assert_eq!(texel(&window, at), [Matter::Chip as u8 * SHADES + 3, 1]);
@@ -518,7 +519,7 @@ mod tests {
         for (at, is_seen) in [(Vec2::new(5.0, -300.0), true), (Vec2::X * 5000.0, false)] {
             let cell = cell_at(at);
             if is_seen {
-                lying.rest(grain, at, Vec2::X);
+                lying.rest(grain, at, Vec2::X, &Level::default());
             }
             assert_eq!(window.retouch(cell, &lying.column(cell)), is_seen);
         }

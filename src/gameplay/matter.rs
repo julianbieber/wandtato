@@ -9,7 +9,7 @@ use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
-use super::{Phase, Step, arena::clamp_to_arena};
+use super::{Phase, Step, arena::Level};
 use lying::Lying;
 
 const MOST_IN_THE_AIR: usize = 6000;
@@ -26,8 +26,8 @@ const COOLEST_THROWN: f32 = 0.35;
 const CLOD_SIZE: f32 = 4.0;
 const LOOSENESS: f32 = 0.13;
 
-/// Throws matter where bodies are hit and killed, shots explode and shots end at the
-/// edge of the arena. Needs a renderer and [`LightPlugin`].
+/// Throws matter where bodies are hit and killed, shots explode and shots end at a
+/// wall. Needs a renderer and [`LightPlugin`].
 ///
 /// [`LightPlugin`]: super::light::LightPlugin
 pub struct MatterPlugin;
@@ -42,8 +42,10 @@ fn move_grains(app: &mut App) {
     app.init_resource::<Grains>()
         .add_systems(
             Update,
-            (|time: Res<Time>, mut grains: ResMut<Grains>| grains.pass(time.delta_secs()))
-                .in_set(Step::Move),
+            (|time: Res<Time>, level: Res<Level>, mut grains: ResMut<Grains>| {
+                grains.pass(time.delta_secs(), &level);
+            })
+            .in_set(Step::Move),
         )
         .add_systems(OnExit(Phase::Fighting), |mut grains: ResMut<Grains>| {
             grains.clear()
@@ -129,7 +131,7 @@ impl Flying {
         self.height > 0.0 || self.rise > 0.0
     }
 
-    fn pass(&mut self, seconds: f32) {
+    fn pass(&mut self, seconds: f32, level: &Level) {
         let traits = self.grain.matter.traits();
         if self.is_up() {
             self.velocity *= (-seconds / traits.weight).exp();
@@ -143,7 +145,7 @@ impl Flying {
             self.velocity *= (1.0 - traits.grip * seconds / speed.max(f32::EPSILON)).max(0.0);
         }
         self.at += self.velocity * seconds;
-        self.stay_inside();
+        self.stay_inside(level);
         self.cool(seconds);
     }
 
@@ -154,8 +156,8 @@ impl Flying {
         self.rise = if hop > LEAST_HOP { hop } else { 0.0 };
     }
 
-    fn stay_inside(&mut self) {
-        let inside = clamp_to_arena(self.at, lying::CELL / 2.0);
+    fn stay_inside(&mut self, level: &Level) {
+        let inside = level.clamp(self.at, lying::CELL / 2.0);
         if let Some(back) = (inside - self.at).try_normalize() {
             self.at = inside;
             if self.velocity.dot(back) < 0.0 {
@@ -201,7 +203,7 @@ struct Grains {
 }
 
 impl Grains {
-    fn throw(&mut self, throw: Throw) {
+    fn throw(&mut self, level: &Level, throw: Throw) {
         let Throw { matter, from, .. } = throw;
         let room = MOST_IN_THE_AIR.saturating_sub(self.flying.len());
         let Traits { weight, clod, .. } = matter.traits();
@@ -224,7 +226,7 @@ impl Grains {
                         matter,
                         shade: self.dice.byte(),
                     },
-                    at: clamp_to_arena(at + self.dice.in_circle() * CLOD_SIZE, lying::CELL / 2.0),
+                    at: level.clamp(at + self.dice.in_circle() * CLOD_SIZE, lying::CELL / 2.0),
                     velocity: (velocity * loose + aside) * ease,
                     height: 0.0,
                     rise: rise * loose * ease,
@@ -234,7 +236,7 @@ impl Grains {
         }
     }
 
-    fn pass(&mut self, seconds: f32) {
+    fn pass(&mut self, seconds: f32, level: &Level) {
         let Self {
             flying,
             glowing,
@@ -243,11 +245,11 @@ impl Grains {
         } = self;
         flying.retain_mut(|flying| {
             let heading = flying.velocity.normalize_or(Vec2::X);
-            flying.pass(seconds);
+            flying.pass(seconds, level);
             if !flying.rests() {
                 return true;
             }
-            let cell = lying.rest(flying.grain, flying.at, heading);
+            let cell = lying.rest(flying.grain, flying.at, heading, level);
             if flying.grain.matter == Matter::Ember
                 && let Some(cell) = cell
             {
@@ -364,7 +366,13 @@ mod tests {
 
     fn shoot(app: &mut App, spell: Spell, from: Vec2, direction: Vec2) {
         let cast = next_cast(&[Some(spell)], 0).unwrap();
-        release(cast.shots, from, direction, &mut app.world_mut().commands());
+        release(
+            cast.shots,
+            from,
+            direction,
+            &Level::default(),
+            &mut app.world_mut().commands(),
+        );
         run_frames(app, 1);
     }
 
@@ -379,22 +387,25 @@ mod tests {
 
     fn thrown(matter: Matter, count: usize, from: Vec2) -> Grains {
         let mut grains = Grains::default();
-        grains.throw(Throw {
-            matter,
-            count,
-            from,
-            within: 10.0,
-            push: Vec2::ZERO,
-            outward: 250.0,
-            scatter: 50.0,
-            rise: 100.0,
-        });
+        grains.throw(
+            &Level::default(),
+            Throw {
+                matter,
+                count,
+                from,
+                within: 10.0,
+                push: Vec2::ZERO,
+                outward: 250.0,
+                scatter: 50.0,
+                rise: 100.0,
+            },
+        );
         grains
     }
 
     fn settle(grains: &mut Grains) {
         for _ in 0..600 {
-            grains.pass(FRAME);
+            grains.pass(FRAME, &Level::default());
         }
         assert!(grains.flying.is_empty());
     }
@@ -473,7 +484,7 @@ mod tests {
 
     #[test]
     fn what_ends_at_the_edge_throws_chips_back() {
-        let edge = clamp_to_arena(Vec2::new(1e6, 0.0), 0.0);
+        let edge = Level::default().clamp(Vec2::new(1e6, 0.0), 0.0);
         let mut app = fight();
         shoot(&mut app, Spell::Spark, edge - 10.0 * Vec2::X, Vec2::X);
         run_frames(&mut app, 1);
@@ -517,10 +528,10 @@ mod tests {
 
     #[test]
     fn grains_bounce_off_the_edge_and_never_lie_beyond_it() {
-        let corner = clamp_to_arena(Vec2::splat(1e6), 0.0);
+        let corner = Level::default().clamp(Vec2::splat(1e6), 0.0);
         let mut grains = thrown(Matter::Chip, 2000, corner - 5.0);
         for _ in 0..600 {
-            grains.pass(FRAME);
+            grains.pass(FRAME, &Level::default());
             let inside = |at: Vec2| at.abs().cmple(corner).all();
             assert!(grains.flying.iter().all(|it| inside(it.at)));
         }
@@ -538,12 +549,12 @@ mod tests {
             tops.any(|column| column.top().is_some_and(|it| it.matter == matter))
         };
         while !grains.flying.is_empty() {
-            grains.pass(FRAME);
+            grains.pass(FRAME, &Level::default());
         }
         assert!(!grains.glowing.is_empty());
         assert!(lie(&grains, Matter::Ember));
         for _ in 0..(COOLING_TIME / FRAME) as usize {
-            grains.pass(FRAME);
+            grains.pass(FRAME, &Level::default());
         }
         assert!(grains.glowing.is_empty());
         assert!(!lie(&grains, Matter::Ember));
