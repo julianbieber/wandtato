@@ -17,6 +17,7 @@ use super::{
 
 const SHOT_SPACING: f32 = 14.0;
 const DEPTH_OF_IMPACT: f32 = 0.99;
+const TURN_PER_SECOND: f32 = 5.0;
 const EXPLOSION_TIME: Duration = Duration::from_millis(200);
 const COLOR: Color = Color::srgb(1.0, 0.9, 0.4);
 const REACH: f32 = 90.0;
@@ -32,7 +33,7 @@ impl Plugin for ProjectilePlugin {
             Update,
             (
                 (fly, burn_out).in_set(Step::Move),
-                (strike, meet_walls, leave_battlefield)
+                (strike, meet_walls, leave_battlefield, home_in)
                     .chain()
                     .in_set(Step::Collide),
             ),
@@ -44,7 +45,7 @@ impl Plugin for ProjectilePlugin {
 pub struct Projectile {
     pub velocity: Vec2,
     shot: Shot,
-    bounced_off: Option<Entity>,
+    done_with: Vec<Entity>,
     flown_from: Option<Vec2>,
 }
 
@@ -53,7 +54,7 @@ impl Projectile {
         Self {
             velocity: direction * shot.speed,
             shot,
-            bounced_off: None,
+            done_with: Vec::new(),
             flown_from: None,
         }
     }
@@ -63,16 +64,34 @@ impl Projectile {
         self.shot.blast > 0.0
     }
 
-    fn bounce(&mut self, normal: Vec2, off: Option<Entity>) -> bool {
+    fn carry_on(&mut self, impact: &Impact) -> Course {
+        if let Some(enemy) = impact.enemy
+            && self.shot.pierces > 0
+        {
+            self.shot.pierces -= 1;
+            self.done_with.push(enemy);
+            return Course::Through;
+        }
         if self.shot.bounces == 0 {
-            return false;
+            return Course::Spent;
         }
         self.shot.bounces -= 1;
-        self.bounced_off = off;
-        if self.velocity.dot(normal) < 0.0 {
-            self.velocity = self.velocity.reflect(normal);
+        self.done_with = impact.enemy.into_iter().collect();
+        if self.velocity.dot(impact.normal) < 0.0 {
+            self.velocity = self.velocity.reflect(impact.normal);
         }
-        true
+        Course::Back
+    }
+
+    fn turn_towards(&mut self, offset: Vec2, seconds: f32) {
+        let distance = offset.length();
+        if distance < f32::EPSILON {
+            return;
+        }
+        let angle = self.velocity.angle_to(offset);
+        let arc_through_target = 2.0 * self.velocity.length() * angle.sin().abs() / distance;
+        let most = TURN_PER_SECOND.max(arc_through_target) * seconds;
+        self.velocity = Vec2::from_angle(angle.clamp(-most, most)).rotate(self.velocity);
     }
 }
 
@@ -187,6 +206,13 @@ struct Impact {
     normal: Vec2,
 }
 
+#[derive(PartialEq)]
+enum Course {
+    Through,
+    Back,
+    Spent,
+}
+
 fn strike(
     mut projectiles: Query<(Entity, &mut Transform, &Radius, &mut Projectile), Without<Enemy>>,
     enemies: Enemies,
@@ -194,12 +220,16 @@ fn strike(
     mut commands: Commands,
 ) {
     for (entity, mut transform, radius, mut projectile) in &mut projectiles {
-        let Some(impact) = first_impact(&projectile, &transform, *radius, &enemies) else {
-            continue;
-        };
-        transform.translation = impact.at.extend(transform.translation.z);
-        if !land(&mut projectile, &impact, &enemies, &level, &mut commands) {
-            commands.entity(entity).despawn();
+        while let Some(impact) = first_impact(&projectile, &transform, *radius, &enemies) {
+            let course = land(&mut projectile, &impact, &enemies, &level, &mut commands);
+            if course == Course::Through {
+                continue;
+            }
+            transform.translation = impact.at.extend(transform.translation.z);
+            if course == Course::Spent {
+                commands.entity(entity).despawn();
+            }
+            break;
         }
     }
 }
@@ -213,7 +243,7 @@ fn first_impact(
     let now = transform.translation.truncate();
     enemies
         .iter()
-        .filter(|(enemy, ..)| projectile.bounced_off != Some(*enemy))
+        .filter(|(enemy, ..)| !projectile.done_with.contains(enemy))
         .filter_map(|(enemy, enemy_at, enemy_radius, walked_from)| {
             let enemy_at = enemy_at.translation.truncate();
             let to = now - enemy_at;
@@ -239,7 +269,7 @@ fn land(
     enemies: &Enemies,
     level: &Level,
     commands: &mut Commands,
-) -> bool {
+) -> Course {
     let Shot { damage, blast, .. } = projectile.shot;
     if projectile.explodes() {
         commands.spawn(explosion(blast, impact.at));
@@ -268,11 +298,11 @@ fn land(
     release(flying, impact.at, direction, level, commands);
     for shot in explosive {
         let mut bomb = Projectile::new(shot, direction);
-        if land(&mut bomb, impact, enemies, level, commands) {
+        if land(&mut bomb, impact, enemies, level, commands) != Course::Spent {
             commands.spawn(self::projectile(bomb, impact.at));
         }
     }
-    projectile.bounce(impact.normal, impact.enemy)
+    projectile.carry_on(impact)
 }
 
 fn meet_walls(
@@ -292,10 +322,10 @@ fn meet_walls(
             at: inside,
             normal: (inside - position).normalize_or_zero(),
         };
-        if land(&mut projectile, &impact, &enemies, &level, &mut commands) {
-            transform.translation = inside.extend(transform.translation.z);
-        } else {
+        if land(&mut projectile, &impact, &enemies, &level, &mut commands) == Course::Spent {
             commands.entity(entity).despawn();
+        } else {
+            transform.translation = inside.extend(transform.translation.z);
         }
     }
 }
@@ -313,8 +343,31 @@ fn leave_battlefield(
     }
 }
 
+fn home_in(
+    time: Res<Time>,
+    level: Res<Level>,
+    mut projectiles: Query<(&Transform, &mut Projectile)>,
+    enemies: Enemies,
+) {
+    for (transform, mut projectile) in &mut projectiles {
+        if !projectile.shot.homing {
+            continue;
+        }
+        let at = transform.translation.truncate();
+        let targets = enemies
+            .iter()
+            .filter(|(enemy, ..)| !projectile.done_with.contains(enemy))
+            .map(|(_, enemy_at, ..)| enemy_at.translation.truncate());
+        if let Some(target) = level.nearest_in_sight(at, targets, 0.0) {
+            projectile.turn_towards(target - at, time.delta_secs());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::PI;
+
     use super::*;
     use crate::gameplay::{
         combat::{CombatPlugin, Health},
@@ -333,7 +386,9 @@ mod tests {
         damage: 4.0,
         radius: 4.0,
         blast: 0.0,
+        pierces: 0,
         bounces: 0,
+        homing: false,
         on_hit: Vec::new(),
     };
 
@@ -631,5 +686,108 @@ mod tests {
         launch(&mut app, bouncy, Vec2::new(0.8, 0.6));
         run_frames(&mut app, 3);
         assert!(velocity(&mut app).distance(Vec2::new(-400.0, 300.0)) < 1.0);
+    }
+
+    #[test]
+    fn a_piercing_projectile_hurts_each_enemy_in_its_way_once_and_the_last_one_stops_it() {
+        for speed in [100.0, 500.0, 2000.0] {
+            let mut app = playing((CombatPlugin, ProjectilePlugin));
+            let enemies = [160.0, 40.0, 70.0, 130.0, 100.0].map(|x| enemy_at(&mut app, 10.0, x));
+            let piercing = Shot {
+                speed,
+                pierces: 3,
+                ..PLAIN
+            };
+            launch(&mut app, piercing, Vec2::X);
+            run_frames(&mut app, 16);
+            assert_eq!(
+                enemies.map(|enemy| health(&app, enemy)),
+                [10.0, 6.0, 6.0, 6.0, 6.0],
+                "at {speed}"
+            );
+            assert_eq!(count::<Projectile>(&mut app), 0);
+        }
+    }
+
+    #[test]
+    fn a_piercing_projectile_bounces_only_after_its_last_pierce() {
+        let mut app = playing((CombatPlugin, ProjectilePlugin));
+        let [first, second] = [60.0, 110.0].map(|x| enemy_at(&mut app, 20.0, x));
+        let shot = Shot {
+            pierces: 1,
+            bounces: 1,
+            ..PLAIN
+        };
+        launch(&mut app, shot, Vec2::X);
+        run_frames(&mut app, 6);
+        assert_eq!(health(&app, first), 12.0);
+        assert_eq!(health(&app, second), 16.0);
+        assert_eq!(count::<Projectile>(&mut app), 0);
+    }
+
+    #[test]
+    fn a_piercing_projectile_is_spent_on_a_wall() {
+        let mut app = walled();
+        let piercing = Shot {
+            pierces: 3,
+            ..PLAIN
+        };
+        launch(&mut app, piercing, Vec2::X);
+        run_frames(&mut app, 3);
+        assert_eq!(count::<Projectile>(&mut app), 0);
+    }
+
+    #[test]
+    fn a_homing_projectile_reaches_an_enemy_in_any_direction() {
+        for speed in [250.0, 600.0] {
+            for distance in [30.0, 60.0, 120.0, 300.0] {
+                for eighth in 0..8 {
+                    let mut app = playing((CombatPlugin, ProjectilePlugin));
+                    let at = Vec2::from_angle(eighth as f32 * PI / 4.0) * distance;
+                    let target = app.world_mut().spawn(enemy(STILL, 10.0, at)).id();
+                    let homing = Shot {
+                        speed,
+                        homing: true,
+                        ..PLAIN
+                    };
+                    launch(&mut app, homing, Vec2::X);
+                    run_frames(&mut app, 40);
+                    assert_eq!(health(&app, target), 6.0, "{at} with {speed}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_homing_projectile_curves_from_the_enemy_it_bounced_off_to_the_next() {
+        let mut app = playing((CombatPlugin, ProjectilePlugin));
+        let struck = enemy_at(&mut app, 10.0, 100.0);
+        let next = app
+            .world_mut()
+            .spawn(enemy(STILL, 10.0, Vec2::new(60.0, 160.0)))
+            .id();
+        let shot = Shot {
+            bounces: 1,
+            homing: true,
+            ..PLAIN
+        };
+        launch(&mut app, shot, Vec2::X);
+        run_frames(&mut app, 20);
+        assert_eq!(health(&app, struck), 6.0);
+        assert_eq!(health(&app, next), 6.0);
+        assert_eq!(count::<Projectile>(&mut app), 0);
+    }
+
+    #[test]
+    fn a_homing_projectile_ignores_an_enemy_behind_a_wall() {
+        let mut app = walled();
+        enemy_at(&mut app, 10.0, 220.0);
+        let homing = Shot {
+            homing: true,
+            ..PLAIN
+        };
+        launch(&mut app, homing, Vec2::Y);
+        run_frames(&mut app, 2);
+        assert_eq!(velocity(&mut app), Vec2::new(0.0, 500.0));
     }
 }

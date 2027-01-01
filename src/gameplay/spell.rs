@@ -8,18 +8,24 @@ pub enum Spell {
     Spark,
     Bomb,
     DoubleCast,
+    TripleCast,
     DamageUp,
     Bounce,
+    Pierce,
+    Homing,
     TriggerSpark,
 }
 
 impl Spell {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Spark,
         Self::Bomb,
         Self::DoubleCast,
+        Self::TripleCast,
         Self::DamageUp,
         Self::Bounce,
+        Self::Pierce,
+        Self::Homing,
         Self::TriggerSpark,
     ];
 
@@ -28,8 +34,11 @@ impl Spell {
             Self::Spark => "Spark",
             Self::Bomb => "Bomb",
             Self::DoubleCast => "Double cast",
+            Self::TripleCast => "Triple cast",
             Self::DamageUp => "Damage up",
             Self::Bounce => "Bounce",
+            Self::Pierce => "Pierce",
+            Self::Homing => "Homing",
             Self::TriggerSpark => "Trigger spark",
         }
     }
@@ -38,8 +47,8 @@ impl Spell {
     pub fn kind(self) -> &'static str {
         match self {
             Self::Spark | Self::Bomb => "Projectile",
-            Self::DoubleCast => "Multicast",
-            Self::DamageUp | Self::Bounce => "Modifier",
+            Self::DoubleCast | Self::TripleCast => "Multicast",
+            Self::DamageUp | Self::Bounce | Self::Pierce | Self::Homing => "Modifier",
             Self::TriggerSpark => "Trigger",
         }
     }
@@ -50,8 +59,11 @@ impl Spell {
             Self::Spark => "Fast, cheap, low damage",
             Self::Bomb => "Slow, explodes on hit",
             Self::DoubleCast => "Casts the next two spells together",
+            Self::TripleCast => "Casts the next three spells together",
             Self::DamageUp => "Next projectile deals double damage",
             Self::Bounce => "Next projectile ricochets twice",
+            Self::Pierce => "Next projectile flies through three enemies",
+            Self::Homing => "Next projectile turns towards the nearest enemy",
             Self::TriggerSpark => "On hit, casts the next spell from the impact",
         }
     }
@@ -62,8 +74,11 @@ impl Spell {
             Self::Spark => 5,
             Self::Bomb => 12,
             Self::DoubleCast => 10,
+            Self::TripleCast => 15,
             Self::DamageUp => 8,
             Self::Bounce => 6,
+            Self::Pierce => 8,
+            Self::Homing => 8,
             Self::TriggerSpark => 12,
         }
     }
@@ -81,8 +96,11 @@ impl Spell {
             Self::Spark => 5.0,
             Self::Bomb => 10.0,
             Self::DoubleCast => 2.0,
+            Self::TripleCast => 3.0,
             Self::DamageUp => 4.0,
             Self::Bounce => 3.0,
+            Self::Pierce => 4.0,
+            Self::Homing => 3.0,
             Self::TriggerSpark => 6.0,
         }
     }
@@ -97,8 +115,12 @@ pub struct Shot {
     /// How far around a hit the damage reaches. At zero only the body that was hit
     /// takes it.
     pub blast: f32,
-    /// How many times it flies on after hitting something.
+    /// How many enemies it flies through. They are used up before its bounces.
+    pub pierces: u32,
+    /// How many times it is thrown back by an enemy or a wall it hits.
     pub bounces: u32,
+    /// Whether it turns towards the nearest enemy no wall hides from it.
+    pub homing: bool,
     /// Released from the place of every hit.
     pub on_hit: Vec<Shot>,
 }
@@ -108,7 +130,9 @@ const SPARK: Shot = Shot {
     damage: 10.0,
     radius: 4.0,
     blast: 0.0,
+    pierces: 0,
     bounces: 0,
+    homing: false,
     on_hit: Vec::new(),
 };
 
@@ -117,12 +141,15 @@ const BOMB: Shot = Shot {
     damage: 25.0,
     radius: 8.0,
     blast: 70.0,
+    pierces: 0,
     bounces: 0,
+    homing: false,
     on_hit: Vec::new(),
 };
 
 const DAMAGE_UP: f32 = 2.0;
 const BOUNCES: u32 = 2;
+const PIERCES: u32 = 3;
 
 /// Everything a single cast does.
 #[derive(Clone, PartialEq, Debug)]
@@ -153,7 +180,9 @@ pub fn next_cast(slots: &[Option<Spell>], from: usize) -> Option<Cast> {
         spells: &mut spells,
         mana_cost: 0.0,
         damage_factor: 1.0,
+        pierces: 0,
         bounces: 0,
+        homing: false,
     };
     let shots = draw.shots(1);
     let mana_cost = draw.mana_cost;
@@ -168,7 +197,9 @@ struct Draw<'a, I> {
     spells: &'a mut I,
     mana_cost: f32,
     damage_factor: f32,
+    pierces: u32,
     bounces: u32,
+    homing: bool,
 }
 
 impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
@@ -190,12 +221,21 @@ impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
                     });
                 }
                 Spell::DoubleCast => wanted += 2,
+                Spell::TripleCast => wanted += 3,
                 Spell::DamageUp => {
                     self.damage_factor *= DAMAGE_UP;
                     wanted += 1;
                 }
                 Spell::Bounce => {
                     self.bounces += BOUNCES;
+                    wanted += 1;
+                }
+                Spell::Pierce => {
+                    self.pierces += PIERCES;
+                    wanted += 1;
+                }
+                Spell::Homing => {
+                    self.homing = true;
                     wanted += 1;
                 }
             }
@@ -206,7 +246,9 @@ impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
     fn modified(&mut self, shot: Shot) -> Shot {
         Shot {
             damage: shot.damage * mem::replace(&mut self.damage_factor, 1.0),
+            pierces: shot.pierces + mem::take(&mut self.pierces),
             bounces: shot.bounces + mem::take(&mut self.bounces),
+            homing: shot.homing || mem::take(&mut self.homing),
             ..shot
         }
     }
@@ -248,6 +290,20 @@ mod tests {
     }
 
     #[test]
+    fn triple_cast_casts_the_next_three_together() {
+        assert_eq!(
+            casts(&[
+                Some(TripleCast),
+                Some(Spark),
+                Some(Spark),
+                Some(Spark),
+                Some(Spark)
+            ]),
+            [(3, 18.0), (1, 5.0)]
+        );
+    }
+
+    #[test]
     fn empty_slots_are_skipped() {
         assert_eq!(
             casts(&[None, Some(DoubleCast), None, Some(Spark), Some(Spark), None]),
@@ -280,7 +336,17 @@ mod tests {
     fn only_spells_with_a_projectile_of_their_own_have_damage() {
         assert_eq!(
             Spell::ALL.map(Spell::damage),
-            [Some(10.0), Some(25.0), None, None, None, Some(10.0)]
+            [
+                Some(10.0),
+                Some(25.0),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(10.0)
+            ]
         );
     }
 
@@ -352,6 +418,18 @@ mod tests {
             first_shots(&[DoubleCast, Bounce, Spark, Spark]),
             [bouncy, SPARK]
         );
+        let piercing = Shot {
+            pierces: 3,
+            ..SPARK
+        };
+        let homing = Shot {
+            homing: true,
+            ..BOMB
+        };
+        assert_eq!(
+            first_shots(&[TripleCast, Pierce, Spark, Homing, Bomb, Spark]),
+            [piercing, homing, SPARK]
+        );
         assert_eq!(
             first_shots(&[DamageUp, TriggerSpark, Bomb]),
             [Shot {
@@ -373,10 +451,14 @@ mod tests {
     #[test]
     fn modifiers_add_up() {
         assert_eq!(
-            first_shots(&[DamageUp, DamageUp, Bounce, Bounce, Spark]),
+            first_shots(&[
+                DamageUp, Homing, DamageUp, Bounce, Pierce, Bounce, Pierce, Spark
+            ]),
             [Shot {
                 damage: 40.0,
+                pierces: 6,
                 bounces: 4,
+                homing: true,
                 ..SPARK
             }]
         );

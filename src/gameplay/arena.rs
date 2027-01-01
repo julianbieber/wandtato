@@ -148,6 +148,23 @@ impl Level {
         self.block_between(from, to, radius).is_none()
     }
 
+    /// The nearest to `from` of those `targets` a body of `radius` can go straight to.
+    pub fn nearest_in_sight(
+        &self,
+        from: Vec2,
+        targets: impl Iterator<Item = Vec2>,
+        radius: f32,
+    ) -> Option<Vec2> {
+        let mut targets: Vec<Vec2> = targets.collect();
+        targets.sort_by(|a, b| {
+            from.distance_squared(*a)
+                .total_cmp(&from.distance_squared(*b))
+        });
+        targets
+            .into_iter()
+            .find(|target| self.has_free_line(from, *target, radius))
+    }
+
     fn block_between(&self, from: Vec2, to: Vec2, radius: f32) -> Option<Vec2> {
         let length = from.distance(to);
         let direction = (to - from).normalize_or_zero();
@@ -677,5 +694,26 @@ mod tests {
             .wall_between(Vec2::ZERO, Vec2::new(300.0, 0.0))
             .unwrap();
         assert!((100.0..104.0).contains(&wall.x), "{wall}");
+    }
+
+    #[test]
+    fn the_nearest_target_in_sight_is_picked() {
+        let targets = [Vec2::new(9.0, 0.0), Vec2::new(0.0, -3.0), Vec2::splat(5.0)];
+        let nearest = |targets: &[Vec2]| {
+            Level::default().nearest_in_sight(Vec2::ZERO, targets.iter().copied(), 4.0)
+        };
+        assert_eq!(nearest(&targets), Some(targets[1]));
+        assert_eq!(nearest(&[]), None);
+    }
+
+    #[test]
+    fn a_target_behind_a_wall_is_left_for_one_that_can_be_hit() {
+        let level = Level::with_a_wall_from_100_to_160_open_around_y_250();
+        let behind = Vec2::new(200.0, 0.0);
+        let free = Vec2::new(-400.0, 0.0);
+        let nearest =
+            |targets: &[Vec2]| level.nearest_in_sight(Vec2::ZERO, targets.iter().copied(), 4.0);
+        assert_eq!(nearest(&[behind, free]), Some(free));
+        assert_eq!(nearest(&[behind]), None);
     }
 }
