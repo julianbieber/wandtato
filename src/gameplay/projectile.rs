@@ -8,14 +8,15 @@ use super::{
     Phase, Step,
     arena::clamp_to_arena,
     camera::battlefield,
-    combat::{Hit, Radius, touching},
-    enemy::Enemy,
+    combat::{Hit, Radius, first_within, touching},
+    enemy::{Enemy, WalkedFrom},
     light::Light,
     player::Player,
     spell::Shot,
 };
 
 const SHOT_SPACING: f32 = 14.0;
+const DEPTH_OF_IMPACT: f32 = 0.99;
 const EXPLOSION_TIME: Duration = Duration::from_millis(200);
 const COLOR: Color = Color::srgb(1.0, 0.9, 0.4);
 const REACH: f32 = 90.0;
@@ -44,6 +45,7 @@ pub struct Projectile {
     pub velocity: Vec2,
     shot: Shot,
     bounced_off: Option<Entity>,
+    flown_from: Option<Vec2>,
 }
 
 impl Projectile {
@@ -52,6 +54,7 @@ impl Projectile {
             velocity: direction * shot.speed,
             shot,
             bounced_off: None,
+            flown_from: None,
         }
     }
 
@@ -132,8 +135,9 @@ fn explosion(blast: f32, position: Vec2) -> impl Bundle {
     )
 }
 
-fn fly(time: Res<Time>, mut projectiles: Query<(&mut Transform, &Projectile)>) {
-    for (mut transform, projectile) in &mut projectiles {
+fn fly(time: Res<Time>, mut projectiles: Query<(&mut Transform, &mut Projectile)>) {
+    for (mut transform, mut projectile) in &mut projectiles {
+        projectile.flown_from = Some(transform.translation.truncate());
         transform.translation += (projectile.velocity * time.delta_secs()).extend(0.0);
     }
 }
@@ -151,7 +155,17 @@ fn burn_out(
     }
 }
 
-type Enemies<'w, 's> = Query<'w, 's, (Entity, &'static Transform, &'static Radius), With<Enemy>>;
+type Enemies<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Transform,
+        &'static Radius,
+        &'static WalkedFrom,
+    ),
+    (With<Enemy>, Without<Projectile>),
+>;
 
 struct Impact {
     enemy: Entity,
@@ -160,29 +174,48 @@ struct Impact {
 }
 
 fn strike(
-    mut projectiles: Query<(Entity, &Transform, &Radius, &mut Projectile)>,
+    mut projectiles: Query<(Entity, &mut Transform, &Radius, &mut Projectile), Without<Enemy>>,
     enemies: Enemies,
     mut commands: Commands,
 ) {
-    for (entity, transform, radius, mut projectile) in &mut projectiles {
-        let struck = enemies.iter().find(|(enemy, enemy_at, enemy_radius)| {
-            projectile.bounced_off != Some(*enemy)
-                && touching(transform, *radius, enemy_at, **enemy_radius)
-        });
-        let Some((enemy, enemy_at, _)) = struck else {
+    for (entity, mut transform, radius, mut projectile) in &mut projectiles {
+        let Some(impact) = first_impact(&projectile, &transform, *radius, &enemies) else {
             continue;
         };
-        let at = transform.translation.truncate();
-        let impact = Impact {
-            enemy,
-            at,
-            normal: (at - enemy_at.translation.truncate())
-                .normalize_or(-projectile.velocity.normalize_or_zero()),
-        };
+        transform.translation = impact.at.extend(transform.translation.z);
         if !land(&mut projectile, &impact, &enemies, &mut commands) {
             commands.entity(entity).despawn();
         }
     }
+}
+
+fn first_impact(
+    projectile: &Projectile,
+    transform: &Transform,
+    radius: Radius,
+    enemies: &Enemies,
+) -> Option<Impact> {
+    let now = transform.translation.truncate();
+    enemies
+        .iter()
+        .filter(|(enemy, ..)| projectile.bounced_off != Some(*enemy))
+        .filter_map(|(enemy, enemy_at, enemy_radius, walked_from)| {
+            let enemy_at = enemy_at.translation.truncate();
+            let to = now - enemy_at;
+            let from = projectile
+                .flown_from
+                .map_or(to, |flown_from| flown_from - walked_from.0);
+            let part = first_within(radius.0 + enemy_radius.0, from, to)?;
+            let offset = from.lerp(to, part);
+            let impact = Impact {
+                enemy,
+                at: enemy_at + offset * DEPTH_OF_IMPACT,
+                normal: offset.normalize_or(-projectile.velocity.normalize_or_zero()),
+            };
+            Some((part, impact))
+        })
+        .min_by(|(a, _), (b, _)| a.total_cmp(b))
+        .map(|(_, impact)| impact)
 }
 
 fn land(
@@ -195,7 +228,7 @@ fn land(
     if projectile.explodes() {
         commands.spawn(explosion(blast, impact.at));
         let centre = Transform::from_translation(impact.at.extend(0.0));
-        for (entity, enemy_at, enemy_radius) in enemies {
+        for (entity, enemy_at, enemy_radius, _) in enemies {
             if touching(&centre, Radius(blast), enemy_at, *enemy_radius) {
                 commands.trigger(Hit { entity, damage });
             }
@@ -323,6 +356,32 @@ mod tests {
     }
 
     #[test]
+    fn of_two_enemies_in_its_way_a_projectile_hits_the_nearer_one() {
+        for (places, left) in [([30.0, 60.0], [6.0, 10.0]), ([60.0, 30.0], [10.0, 6.0])] {
+            let mut app = playing((CombatPlugin, ProjectilePlugin));
+            let enemies = places.map(|x| enemy_at(&mut app, 10.0, x));
+            launch(&mut app, PLAIN, Vec2::X);
+            run_frames(&mut app, 2);
+            assert_eq!(enemies.map(|enemy| health(&app, enemy)), left);
+        }
+    }
+
+    #[test]
+    fn a_projectile_bounces_back_off_an_enemy_it_would_have_flown_past() {
+        let mut app = playing((CombatPlugin, ProjectilePlugin));
+        let struck = enemy_at(&mut app, 10.0, 100.0);
+        let bouncy = Shot {
+            speed: 2000.0,
+            bounces: 1,
+            ..PLAIN
+        };
+        launch(&mut app, bouncy, Vec2::X);
+        run_frames(&mut app, 1);
+        assert_eq!(health(&app, struck), 6.0);
+        assert_eq!(velocity(&mut app), Vec2::new(-2000.0, 0.0));
+    }
+
+    #[test]
     fn a_projectile_that_misses_is_gone_past_the_edge() {
         let mut app = playing(ProjectilePlugin);
         let fast = Shot {
@@ -418,7 +477,8 @@ mod tests {
             .unwrap()
             .translation
             .truncate();
-        assert_eq!(blast_at, Vec2::new(50.0, 0.0));
+        let edge = 50.0 - 12.0 - PLAIN.radius;
+        assert!(blast_at.distance(Vec2::new(edge, 0.0)) < 0.5, "{blast_at}");
         assert_eq!(count::<Projectile>(&mut app), 0);
     }
 

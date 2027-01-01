@@ -12,7 +12,7 @@ use super::{
     camera::battlefield,
     combat::Health,
     debug_start::DebugStart,
-    enemy::{Enemy, Kind, enemy_of_kind},
+    enemy::{Enemy, Kind, WalkedFrom, enemy_of_kind},
     hud::WaveReadout,
     player::Player,
 };
@@ -121,16 +121,17 @@ fn send_enemies(
 
 fn return_stragglers(
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<&mut Transform, With<Enemy>>,
+    mut enemies: Query<(&mut Transform, &mut WalkedFrom), With<Enemy>>,
     mut wave: ResMut<Wave>,
 ) {
     let player = player.translation.truncate();
     let near = battlefield(player).inflate(LEFT_BEHIND);
-    for mut enemy in &mut enemies {
+    for (mut enemy, mut walked_from) in &mut enemies {
         if !near.contains(enemy.translation.truncate()) {
             let position = arrival_point(wave.returned, player);
             wave.returned += 1;
             enemy.translation = position.extend(enemy.translation.z);
+            walked_from.0 = position;
         }
     }
 }
@@ -201,9 +202,11 @@ mod tests {
         arena::frame,
         camera::{LARGEST_PICTURE, PICTURE},
         combat::{CombatPlugin, Hit},
+        enemy::EnemyPlugin,
         hud::HudPlugin,
+        limit_frame_length,
         player::PlayerPlugin,
-        projectile::{Projectile, projectile},
+        projectile::{Projectile, ProjectilePlugin, projectile, release},
         spell::{Spell, next_cast},
         testing::{FRAME, count, playing, run_frames},
     };
@@ -362,6 +365,60 @@ mod tests {
         assert_eq!(at(near), Vec2::new(600.0, 0.0));
         assert_eq!(at(far), arrival_point(0, Vec2::ZERO));
         let health = app.world().get::<Health>(far).unwrap();
+        assert_eq!(*health, Health::full(7.0));
+    }
+
+    #[test]
+    fn a_spark_hits_a_runner_of_the_last_wave_at_a_low_frame_rate() {
+        let Difficulty {
+            grunt,
+            grunt_health,
+            ..
+        } = difficulty(WAVES);
+        let missed: Vec<u32> = (100..200)
+            .filter(|&distance| {
+                let mut app = playing((
+                    CombatPlugin,
+                    PlayerPlugin,
+                    EnemyPlugin,
+                    ProjectilePlugin,
+                    limit_frame_length,
+                ));
+                let at = Vec2::new(distance as f32, 0.0);
+                let runner = enemy_of_kind(Kind::Runner, grunt, grunt_health, at);
+                let runner = app.world_mut().spawn(runner).id();
+                let cast = next_cast(&[Some(Spell::Spark)], 0).unwrap();
+                let mut commands = app.world_mut().commands();
+                release(cast.shots, Vec2::ZERO, Vec2::X, &mut commands);
+                run_frames(&mut app, 10);
+                let health = app.world().get::<Health>(runner).unwrap();
+                health.current == health.max
+            })
+            .collect();
+        assert!(missed.is_empty(), "missed at {missed:?}");
+    }
+
+    #[test]
+    fn a_shot_does_not_hit_an_enemy_between_where_it_was_left_and_where_it_arrives() {
+        let mut app = playing((
+            CombatPlugin,
+            HudPlugin,
+            PlayerPlugin,
+            ProjectilePlugin,
+            WavesPlugin,
+        ));
+        let left = Vec2::new(0.0, -1500.0);
+        let arrives = arrival_point(0, Vec2::ZERO);
+        let straggler = enemy_of_kind(Kind::Grunt, difficulty(1).grunt, 7.0, left);
+        let straggler = app.world_mut().spawn(straggler).id();
+        let shot = next_cast(&[Some(Spell::Spark)], 0).unwrap().shots.remove(0);
+        let between = left.lerp(arrives, 0.5);
+        app.world_mut()
+            .spawn(projectile(Projectile::new(shot, Vec2::ZERO), between));
+        run_frames(&mut app, 1);
+        let at = app.world().get::<Transform>(straggler).unwrap().translation;
+        assert_eq!(at.truncate(), arrives);
+        let health = app.world().get::<Health>(straggler).unwrap();
         assert_eq!(*health, Health::full(7.0));
     }
 

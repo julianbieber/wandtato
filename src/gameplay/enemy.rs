@@ -44,6 +44,12 @@ pub struct Enemy {
     pub damage: f32,
 }
 
+/// Where an enemy stood before it walked in this frame. Whatever puts an enemy
+/// elsewhere without walking it there has to set this to the new place, or shots hit
+/// the enemy anywhere in between.
+#[derive(Component)]
+pub struct WalkedFrom(pub Vec2);
+
 #[derive(Component)]
 struct BitePause(Timer);
 
@@ -119,6 +125,7 @@ pub fn enemy_of_kind(kind: Kind, grunt: Enemy, grunt_health: f32, position: Vec2
         Health::full(grunt_health * traits.health),
         Radius(traits.radius),
         BitePause(pause),
+        WalkedFrom(position),
         Sprite::from_color(traits.color, Vec2::splat(2.0 * traits.radius)),
         Transform::from_translation(position.extend(0.0)),
     )
@@ -141,11 +148,12 @@ fn arm_spitter(added: On<Add<Kind>>, kinds: Query<&Kind>, mut commands: Commands
 fn chase(
     time: Res<Time>,
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<(&mut Transform, &Enemy, Has<Spitter>)>,
+    mut enemies: Query<(&mut Transform, &mut WalkedFrom, &Enemy, Has<Spitter>)>,
 ) {
     let target = player.translation.truncate();
-    for (mut transform, enemy, is_spitter) in &mut enemies {
+    for (mut transform, mut walked_from, enemy, is_spitter) in &mut enemies {
         let position = transform.translation.truncate();
+        walked_from.0 = position;
         let left = (position.distance(target) - kept_distance(is_spitter)).max(0.0);
         let next = position.move_towards(target, left.min(enemy.speed * time.delta_secs()));
         transform.translation = next.extend(transform.translation.z);
