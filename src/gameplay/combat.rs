@@ -50,6 +50,24 @@ pub fn touching(a: &Transform, a_radius: Radius, b: &Transform, b_radius: Radius
         <= reach * reach
 }
 
+/// When a point that moves straight `from` one place `to` another first comes within
+/// `reach` of the origin, as the part of its way it has then covered. Zero if it starts
+/// there, `None` if it never comes that close.
+pub fn first_within(reach: f32, from: Vec2, to: Vec2) -> Option<f32> {
+    let outside = from.length_squared() - reach * reach;
+    if outside <= 0.0 {
+        return Some(0.0);
+    }
+    let way = to - from;
+    let approach = -from.dot(way);
+    let discriminant = approach * approach - way.length_squared() * outside;
+    if approach <= 0.0 || discriminant < 0.0 {
+        return None;
+    }
+    let part = outside / (approach + discriminant.sqrt());
+    (part <= 1.0).then_some(part)
+}
+
 fn take_hit(hit: On<Hit>, mut bodies: Query<&mut Health>, mut commands: Commands) {
     let Ok(mut health) = bodies.get_mut(hit.entity) else {
         return;
@@ -86,6 +104,33 @@ mod tests {
             assert_eq!(app.world().resource::<Deaths>().0, expected);
         }
         assert_eq!(app.world().get::<Health>(entity).unwrap().current, 0.0);
+    }
+
+    #[test]
+    fn a_point_that_passes_through_is_within_reach_from_the_near_side_on() {
+        let from = Vec2::new(-10.0, 3.0);
+        let part = first_within(5.0, from, Vec2::new(10.0, 3.0)).unwrap();
+        assert!((part - 0.3).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_point_that_starts_within_reach_is_there_at_once() {
+        let inside = Vec2::new(1.0, 0.0);
+        assert_eq!(first_within(5.0, inside, inside), Some(0.0));
+        assert_eq!(first_within(5.0, inside, 20.0 * inside), Some(0.0));
+    }
+
+    #[test]
+    fn a_point_that_stops_short_passes_by_or_moves_away_never_comes_within_reach() {
+        let from = Vec2::new(-10.0, 0.0);
+        for to in [
+            from,
+            Vec2::new(-6.0, 0.0),
+            Vec2::new(-20.0, 0.0),
+            Vec2::new(10.0, 20.0),
+        ] {
+            assert_eq!(first_within(5.0, from, to), None, "{to}");
+        }
     }
 
     #[test]
