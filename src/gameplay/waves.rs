@@ -12,7 +12,7 @@ use super::{
     camera::battlefield,
     combat::Health,
     debug_start::DebugStart,
-    enemy::{Enemy, Kind, WalkedFrom, enemy_of_kind},
+    enemy::{Asleep, Enemy, Kind, WalkedFrom, enemy_of_kind},
     hud::WaveReadout,
     maze::WIDEST_BODY,
     player::Player,
@@ -52,8 +52,9 @@ impl Plugin for WavesPlugin {
     }
 }
 
+/// The wave that is fought, or was fought last during a break.
 #[derive(Resource)]
-struct Wave {
+pub struct Wave {
     number: u32,
     countdown: Timer,
     arrivals: Timer,
@@ -71,6 +72,34 @@ impl Wave {
             sent: 0,
             returned: 0,
         }
+    }
+
+    /// Counted from 1.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// How many enemies it brings in all.
+    pub fn enemies(&self) -> u32 {
+        difficulty(self.number).enemies
+    }
+
+    /// The next of its enemies, complete to spawn at `position`. Counts it as arrived.
+    pub fn next_enemy(&mut self, position: Vec2) -> impl Bundle + use<> {
+        let Difficulty {
+            grunt_health,
+            grunt,
+            ..
+        } = difficulty(self.number);
+        let kind = arrival_kind(self.number, self.sent);
+        self.sent += 1;
+        enemy_of_kind(kind, grunt, grunt_health, position)
+    }
+
+    /// Lets the enemies that have not arrived yet do so evenly over the whole wave.
+    pub fn spread_arrivals(&mut self) {
+        let left = self.enemies().saturating_sub(self.sent).max(1);
+        self.arrivals = Timer::new(WAVE_LENGTH / left, TimerMode::Repeating);
     }
 }
 
@@ -113,17 +142,10 @@ fn send_enemies(
     mut wave: ResMut<Wave>,
     mut commands: Commands,
 ) {
-    let Difficulty {
-        grunt_health,
-        grunt,
-        ..
-    } = difficulty(wave.number);
     wave.arrivals.tick(time.delta());
     for _ in 0..wave.arrivals.times_finished_this_tick() {
         let position = arrival_point(wave.sent, player.translation.truncate(), &level, &ways);
-        let kind = arrival_kind(wave.number, wave.sent);
-        wave.sent += 1;
-        commands.spawn(enemy_of_kind(kind, grunt, grunt_health, position));
+        commands.spawn(wave.next_enemy(position));
     }
 }
 
@@ -131,7 +153,7 @@ fn return_stragglers(
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
     level: Res<Level>,
     ways: Res<Ways>,
-    mut enemies: Query<(&mut Transform, &mut WalkedFrom), With<Enemy>>,
+    mut enemies: Query<(&mut Transform, &mut WalkedFrom), (With<Enemy>, Without<Asleep>)>,
     mut wave: ResMut<Wave>,
 ) {
     let player = player.translation.truncate();

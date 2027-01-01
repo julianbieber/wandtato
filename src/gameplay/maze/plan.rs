@@ -8,6 +8,7 @@ const WALL: f32 = 66.0;
 const EDGE: f32 = 28.0;
 const WARP: f32 = 13.0;
 
+const USUAL_ROOMS: f32 = 22.0;
 const LARGEST_ROOM: f32 = 960.0;
 const LARGE_ROOM: f32 = 680.0;
 const LEAST_ROOM: f32 = 400.0;
@@ -21,6 +22,9 @@ const OPENING: Range<f32> = 62.0..95.0;
 const LOOPS: f32 = 0.25;
 const LEAST_LOOPS: usize = 2;
 const DEAD_ENDS: usize = 3;
+const FEW_ROOMS: usize = 12;
+const LEAST_LOOPS_OF_FEW: usize = 1;
+const DEAD_ENDS_OF_FEW: usize = 2;
 
 const START_ROOM: f32 = 170.0;
 const PILLARS: f32 = 0.7;
@@ -32,6 +36,37 @@ pub struct Plan {
     open: Vec<Shape>,
     pillars: Vec<(Vec2, f32)>,
     bends: [Vec2; 2],
+    rooms: Vec<PlannedRoom>,
+}
+
+/// One room of a [`Plan`], before its straight lines are bent.
+pub struct PlannedRoom {
+    /// What it covers, the walls around it included.
+    pub grounds: Vec<Rect>,
+    /// The middles of the openings that lead into it.
+    pub openings: Vec<Vec2>,
+}
+
+struct Sizes {
+    largest: f32,
+    large: f32,
+    least: f32,
+    longest_corridor: f32,
+    largest_joined: f32,
+}
+
+impl Sizes {
+    fn for_rooms(rooms: usize) -> Self {
+        let area = USUAL_ROOMS / rooms as f32;
+        let length = area.sqrt();
+        Self {
+            largest: LARGEST_ROOM * length,
+            large: LARGE_ROOM * length,
+            least: LEAST_ROOM * length,
+            longest_corridor: LONGEST_CORRIDOR * length,
+            largest_joined: LARGEST_JOINED * area,
+        }
+    }
 }
 
 struct Leaf {
@@ -53,54 +88,148 @@ struct Layout {
 }
 
 impl Layout {
-    fn draw(dice: &mut Dice, size: Vec2) -> Self {
+    fn new(dice: &mut Dice, size: Vec2, rooms: usize) -> Self {
+        loop {
+            let layout = Self::draw(dice, size, rooms);
+            if layout.rooms().len() == rooms
+                && layout.is_connected()
+                && layout.dead_ends() >= least_dead_ends(rooms)
+                && layout.loops() >= least_loops(rooms)
+            {
+                return layout;
+            }
+        }
+    }
+
+    fn draw(dice: &mut Dice, size: Vec2, rooms: usize) -> Self {
+        let sizes = Sizes::for_rooms(rooms);
         let mut leaves = Vec::new();
         let ground = Rect::from_center_size(Vec2::ZERO, size - 2.0 * EDGE + WALL);
-        divide(ground, dice, &mut leaves);
+        divide(ground, &sizes, dice, &mut leaves);
         let mut borders = borders(&leaves);
         dice.shuffle(&mut borders);
-        let gaps = join(&mut leaves, &mut borders, dice);
-        let opened = connect(&leaves, borders, dice);
+        let gaps = join(&mut leaves, &mut borders, &sizes, dice);
+        let opened = connect(&leaves, borders, rooms, dice);
         Self {
             leaves,
             gaps,
             opened,
         }
     }
+
+    fn rooms(&self) -> Vec<usize> {
+        let mut rooms: Vec<usize> = self.leaves.iter().map(|leaf| leaf.room).collect();
+        rooms.sort_unstable();
+        rooms.dedup();
+        rooms
+    }
+
+    fn openings_of(&self, room: usize) -> impl Iterator<Item = usize> {
+        let opened = self.opened.iter().enumerate();
+        opened
+            .filter(move |(_, border)| border.rooms.contains(&room))
+            .map(|(index, _)| index)
+    }
+
+    fn is_connected(&self) -> bool {
+        let rooms = self.rooms();
+        let mut reached = vec![rooms[0]];
+        let mut index = 0;
+        while let Some(&room) = reached.get(index) {
+            for opening in self.openings_of(room) {
+                for beside in self.opened[opening].rooms {
+                    if !reached.contains(&beside) {
+                        reached.push(beside);
+                    }
+                }
+            }
+            index += 1;
+        }
+        reached.len() == rooms.len()
+    }
+
+    fn dead_ends(&self) -> usize {
+        let rooms = self.rooms().into_iter();
+        rooms
+            .filter(|&room| self.openings_of(room).count() == 1)
+            .count()
+    }
+
+    fn loops(&self) -> usize {
+        (self.opened.len() + 1).saturating_sub(self.rooms().len())
+    }
+}
+
+fn least_dead_ends(rooms: usize) -> usize {
+    if rooms < FEW_ROOMS {
+        DEAD_ENDS_OF_FEW
+    } else {
+        DEAD_ENDS
+    }
+}
+
+fn least_loops(rooms: usize) -> usize {
+    if rooms < FEW_ROOMS {
+        LEAST_LOOPS_OF_FEW
+    } else {
+        LEAST_LOOPS
+    }
 }
 
 impl Plan {
-    /// Always leaves the origin open and some room around it.
-    pub fn new(seed: u64, size: Vec2) -> Self {
+    /// A layout of exactly `rooms` rooms. Always leaves the origin open and some room
+    /// around it.
+    pub fn new(seed: u64, size: Vec2, rooms: usize) -> Self {
         let mut dice = Dice(seed);
         loop {
-            let plan = Self::draw(&mut dice, size);
+            let layout = Layout::new(&mut dice, size, rooms);
+            let plan = Self::of(layout, &mut dice);
             if plan.openness(Vec2::ZERO) >= START_ROOM {
                 return plan;
             }
         }
     }
 
-    fn draw(dice: &mut Dice, size: Vec2) -> Self {
-        let Layout {
-            leaves,
-            gaps: mut open,
-            opened,
-        } = Layout::draw(dice, size);
-        for border in &opened {
-            open.push(opening(border, &leaves, dice));
-        }
-        open.extend(leaves.iter().map(|leaf| leaf.shape));
+    fn of(layout: Layout, dice: &mut Dice) -> Self {
+        let mut open = layout.gaps.clone();
+        let openings: Vec<Shape> = layout
+            .opened
+            .iter()
+            .map(|border| opening(border, &layout.leaves, dice))
+            .collect();
+        let rooms = layout
+            .rooms()
+            .into_iter()
+            .map(|room| PlannedRoom {
+                grounds: layout
+                    .leaves
+                    .iter()
+                    .filter(|leaf| leaf.room == room)
+                    .map(|leaf| leaf.ground)
+                    .collect(),
+                openings: layout
+                    .openings_of(room)
+                    .map(|opening| openings[opening].bounds().center())
+                    .collect(),
+            })
+            .collect();
+        open.extend(openings);
+        open.extend(layout.leaves.iter().map(|leaf| leaf.shape));
 
         let mut plan = Self {
             open,
             pillars: Vec::new(),
             bends: [dice.point(), dice.point()],
+            rooms,
         };
-        for leaf in &leaves {
+        for leaf in &layout.leaves {
             plan.raise_pillars(leaf.ground, dice);
         }
         plan
+    }
+
+    pub fn rooms(&self) -> &[PlannedRoom] {
+        &self.rooms
     }
 
     /// The open shapes. What is in none of them is rock.
@@ -213,18 +342,19 @@ impl Shape {
     }
 }
 
-fn divide(ground: Rect, dice: &mut Dice, leaves: &mut Vec<Leaf>) {
+fn divide(ground: Rect, sizes: &Sizes, dice: &mut Dice, leaves: &mut Vec<Leaf>) {
     let size = ground.size();
     let is_wide = size.x >= size.y;
     let (long, short) = (size.max_element(), size.min_element());
-    let is_corridor = short < LEAST_ROOM;
+    let is_corridor = short < sizes.least;
     let largest = if is_corridor {
-        LONGEST_CORRIDOR
+        sizes.longest_corridor
     } else {
-        LARGEST_ROOM
+        sizes.largest
     };
     let fits = long <= largest;
-    if fits && (is_corridor || long < 2.0 * LEAST_ROOM || long <= LARGE_ROOM && dice.chance(0.6)) {
+    if fits && (is_corridor || long < 2.0 * sizes.least || long <= sizes.large && dice.chance(0.6))
+    {
         leaves.push(Leaf {
             ground,
             room: leaves.len(),
@@ -232,11 +362,11 @@ fn divide(ground: Rect, dice: &mut Dice, leaves: &mut Vec<Leaf>) {
         });
         return;
     }
-    let share = if !is_corridor && short > LARGE_ROOM && dice.chance(CORRIDORS) {
+    let share = if !is_corridor && short > sizes.large && dice.chance(CORRIDORS) {
         let near = dice.between(CORRIDOR) / long;
         if dice.chance(0.5) { near } else { 1.0 - near }
     } else {
-        let least = (LEAST_ROOM / long).min(0.5);
+        let least = (sizes.least / long).min(0.5);
         dice.between(least.max(0.3)..(1.0 - least).min(0.7) + 0.001)
     };
     let (mut one, mut other) = (ground, ground);
@@ -247,8 +377,8 @@ fn divide(ground: Rect, dice: &mut Dice, leaves: &mut Vec<Leaf>) {
         one.max.y = ground.min.y + long * share;
         other.min.y = one.max.y;
     }
-    divide(one, dice, leaves);
-    divide(other, dice, leaves);
+    divide(one, sizes, dice, leaves);
+    divide(other, sizes, dice, leaves);
 }
 
 fn shape(ground: Rect, is_corridor: bool, dice: &mut Dice) -> Shape {
@@ -293,7 +423,12 @@ fn borders(leaves: &[Leaf]) -> Vec<Border> {
     borders
 }
 
-fn join(leaves: &mut [Leaf], borders: &mut Vec<Border>, dice: &mut Dice) -> Vec<Shape> {
+fn join(
+    leaves: &mut [Leaf],
+    borders: &mut Vec<Border>,
+    sizes: &Sizes,
+    dice: &mut Dice,
+) -> Vec<Shape> {
     let area = |leaves: &[Leaf], room: usize| -> f32 {
         let parts = leaves.iter().filter(|leaf| leaf.room == room);
         parts.map(|leaf| leaf.ground.size().element_product()).sum()
@@ -303,7 +438,7 @@ fn join(leaves: &mut [Leaf], borders: &mut Vec<Border>, dice: &mut Dice) -> Vec<
         let Border { rooms, from, to } = borders[index];
         let [kept, gone] = rooms;
         let joined = area(leaves, kept) + area(leaves, gone);
-        if gaps.len() == JOINED || kept == gone || joined > LARGEST_JOINED {
+        if gaps.len() == JOINED || kept == gone || joined > sizes.largest_joined {
             continue;
         }
         let along = (to - from).normalize_or_zero();
@@ -330,7 +465,7 @@ fn join(leaves: &mut [Leaf], borders: &mut Vec<Border>, dice: &mut Dice) -> Vec<
     gaps
 }
 
-fn connect(leaves: &[Leaf], borders: Vec<Border>, dice: &mut Dice) -> Vec<Border> {
+fn connect(leaves: &[Leaf], borders: Vec<Border>, rooms: usize, dice: &mut Dice) -> Vec<Border> {
     let mut region: Vec<usize> = (0..leaves.len()).collect();
     let mut openings = vec![0; leaves.len()];
     let mut opened = Vec::new();
@@ -366,8 +501,8 @@ fn connect(leaves: &[Leaf], borders: Vec<Border>, dice: &mut Dice) -> Vec<Border
         let is_known = opened.iter().any(|other| {
             other.rooms == border.rooms || other.rooms == [border.rooms[1], border.rooms[0]]
         });
-        let is_wanted = dice.chance(LOOPS) || loops < LEAST_LOOPS;
-        let leaves_dead_ends = dead_ends - lost >= DEAD_ENDS;
+        let is_wanted = dice.chance(LOOPS) || loops < least_loops(rooms);
+        let leaves_dead_ends = dead_ends - lost >= least_dead_ends(rooms);
         if is_known || !frees_the_start && !(is_wanted && leaves_dead_ends) {
             continue;
         }
@@ -457,34 +592,23 @@ mod tests {
 
     const SIZE: Vec2 = Vec2::new(3600.0, 1920.0);
 
-    fn rooms(layout: &Layout) -> Vec<usize> {
-        let mut rooms: Vec<usize> = layout.leaves.iter().map(|leaf| leaf.room).collect();
-        rooms.sort_unstable();
-        rooms.dedup();
-        rooms
-    }
-
     #[test]
-    fn a_layout_has_many_rooms_with_dead_ends_and_loops() {
-        for seed in 0..200 {
-            let layout = Layout::draw(&mut Dice(seed), SIZE);
-            let rooms = rooms(&layout);
-            let openings = |room: &usize| {
-                let opened = layout.opened.iter();
-                opened.filter(|border| border.rooms.contains(room)).count()
-            };
-            assert!(rooms.len() >= 12, "seed {seed}: {} rooms", rooms.len());
-            let dead_ends = rooms.iter().filter(|room| openings(room) == 1).count();
-            assert!(dead_ends >= 2, "seed {seed}: {dead_ends} dead ends");
-            let loops = layout.opened.len() + 1 - rooms.len();
-            assert!(loops >= 2, "seed {seed}: {loops} loops");
+    fn a_layout_has_the_rooms_asked_for_with_dead_ends_and_loops() {
+        for rooms in 6..=24 {
+            for seed in 0..40 {
+                let layout = Layout::new(&mut Dice(seed), SIZE, rooms);
+                assert_eq!(layout.rooms().len(), rooms, "seed {seed}");
+                assert!(layout.is_connected(), "{rooms} rooms, seed {seed}");
+                assert!(layout.dead_ends() >= 2, "{rooms} rooms, seed {seed}");
+                assert!(layout.loops() >= 1, "{rooms} rooms, seed {seed}");
+            }
         }
     }
 
     #[test]
     fn rooms_of_a_layout_differ_in_size() {
-        for seed in 0..50 {
-            let layout = Layout::draw(&mut Dice(seed), SIZE);
+        let differing = (0..50).filter(|&seed| {
+            let layout = Layout::new(&mut Dice(seed), SIZE, 24);
             let areas = layout
                 .leaves
                 .iter()
@@ -492,7 +616,8 @@ mod tests {
             let (least, most) = areas.fold((f32::MAX, 0.0_f32), |(least, most), area| {
                 (least.min(area), most.max(area))
             });
-            assert!(most > 2.0 * least, "seed {seed}: {least} to {most}");
-        }
+            most > 2.0 * least
+        });
+        assert_eq!(differing.count(), 50);
     }
 }

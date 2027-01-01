@@ -19,6 +19,7 @@ const SPITTER_DISTANCE: f32 = 250.0;
 const SPIT_RANGE: f32 = SPITTER_DISTANCE + 10.0;
 const SHOVING_ROUNDS: usize = 8;
 const GRAZE: f32 = 2.0;
+const NOTICED_WITHIN: f32 = 420.0;
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
 pub struct EnemyPlugin;
@@ -31,7 +32,7 @@ impl Plugin for EnemyPlugin {
             .add_systems(
                 Update,
                 (
-                    (chase.after(find_ways), keep_apart)
+                    (wake.after(find_ways), chase, keep_apart)
                         .chain()
                         .in_set(Step::Move),
                     spit.in_set(Step::Fire),
@@ -54,6 +55,10 @@ pub struct Enemy {
 /// the enemy anywhere in between.
 #[derive(Component)]
 pub struct WalkedFrom(pub Vec2);
+
+/// Stands where it is until it is hurt or the player comes into its sight.
+#[derive(Component)]
+pub struct Asleep;
 
 #[derive(Component)]
 struct BitePause(Timer);
@@ -150,18 +155,38 @@ fn arm_spitter(added: On<Add<Kind>>, kinds: Query<&Kind>, mut commands: Commands
     }
 }
 
+fn wake(
+    player: Single<&Transform, With<Player>>,
+    level: Res<Level>,
+    sleepers: Query<(Entity, &Transform, &Health), With<Asleep>>,
+    mut commands: Commands,
+) {
+    let player = player.translation.truncate();
+    for (sleeper, at, health) in &sleepers {
+        let at = at.translation.truncate();
+        let is_noticed =
+            || at.distance(player) <= NOTICED_WITHIN && level.has_free_line(at, player, 0.0);
+        if health.current < health.max || is_noticed() {
+            commands.entity(sleeper).remove::<Asleep>();
+        }
+    }
+}
+
 fn chase(
     time: Res<Time>,
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
     level: Res<Level>,
     ways: Res<Ways>,
-    mut enemies: Query<(
-        &mut Transform,
-        &mut WalkedFrom,
-        &Enemy,
-        &Radius,
-        Has<Spitter>,
-    )>,
+    mut enemies: Query<
+        (
+            &mut Transform,
+            &mut WalkedFrom,
+            &Enemy,
+            &Radius,
+            Has<Spitter>,
+        ),
+        Without<Asleep>,
+    >,
 ) {
     let target = player.translation.truncate();
     for (mut transform, mut walked_from, enemy, radius, is_spitter) in &mut enemies {
@@ -265,7 +290,7 @@ fn spit(
     time: Res<Time>,
     level: Res<Level>,
     player: Single<&Transform, With<Player>>,
-    mut spitters: Query<(&Transform, &Enemy, &mut Spitter)>,
+    mut spitters: Query<(&Transform, &Enemy, &mut Spitter), Without<Asleep>>,
     mut commands: Commands,
 ) {
     let target = player.translation.truncate();
@@ -348,6 +373,33 @@ mod tests {
             .spawn(enemy_of_kind(kind, GRUNT, 10.0, position))
             .id();
         (app, entity)
+    }
+
+    fn walked_by_a_guard_at(at: Vec2, level: Level, is_hurt: bool) -> f32 {
+        let (mut app, entity) = arena_with_enemy_at(at);
+        app.insert_resource(level);
+        app.world_mut().entity_mut(entity).insert(Asleep);
+        if is_hurt {
+            app.world_mut().trigger(Hit {
+                entity,
+                damage: 1.0,
+            });
+        }
+        run_frames(&mut app, 10);
+        let now = app.world().get::<Transform>(entity).unwrap().translation;
+        now.truncate().distance(at)
+    }
+
+    #[test]
+    fn a_guard_stands_until_it_sees_the_player_or_is_hurt() {
+        let near = Vec2::new(300.0, 0.0);
+        let far = Vec2::new(600.0, 0.0);
+        let walled = Level::with_a_wall_from_100_to_160_open_around_y_250;
+        assert!(walked_by_a_guard_at(near, Level::default(), false) > 30.0);
+        assert_eq!(walked_by_a_guard_at(near, walled(), false), 0.0);
+        assert!(walked_by_a_guard_at(near, walled(), true) > 30.0);
+        assert_eq!(walked_by_a_guard_at(far, Level::default(), false), 0.0);
+        assert!(walked_by_a_guard_at(far, Level::default(), true) > 30.0);
     }
 
     #[test]

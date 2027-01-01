@@ -5,12 +5,13 @@ mod plan;
 
 use bevy::prelude::*;
 
-use plan::Plan;
+use plan::{Plan, PlannedRoom};
 
 const SPACING: f32 = 12.0;
 const SLACK: f32 = 0.05;
 const ROOM_TO_SPARE: f32 = 2.0;
 const ROUNDS_OUT_OF_THE_ROCK: usize = 24;
+const AROUND_THE_DEEPEST: f32 = 48.0;
 
 /// The radius of the largest body that gets through every opening.
 pub const WIDEST_BODY: f32 = 24.0;
@@ -22,19 +23,69 @@ pub struct Maze {
     across: usize,
     down: usize,
     corner: Vec2,
+    rooms: Vec<Room>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Room {
+    /// The place furthest from its openings that has some room around it.
+    pub deepest: Vec2,
+    /// Whether it has a single opening.
+    pub is_dead_end: bool,
+    /// Whether the middle of the maze is in it.
+    pub is_start: bool,
 }
 
 impl Maze {
-    /// The maze that belongs to `seed`, on ground of `size` around the origin. Beyond
-    /// that ground there is rock to a depth of at least `margin`.
-    pub fn new(seed: u64, size: Vec2, margin: f32) -> Self {
+    /// The maze of `rooms` rooms that belongs to `seed`, on ground of `size` around the
+    /// origin. Beyond that ground there is rock to a depth of at least `margin`. For 6
+    /// to 24 rooms.
+    pub fn new(seed: u64, size: Vec2, margin: f32, rooms: usize) -> Self {
+        (0..)
+            .map(|attempt: u64| seed ^ attempt << 32)
+            .find_map(|seed| Self::with_every_room(&Plan::new(seed, size, rooms), size, margin))
+            .expect("some layout has all of its rooms connected")
+    }
+
+    fn with_every_room(plan: &Plan, size: Vec2, margin: f32) -> Option<Self> {
         let mut maze = Self::solid(size, margin);
-        maze.dig(&Plan::new(seed, size));
+        maze.dig(plan);
         maze.measure();
         if maze.fill_pockets() {
             maze.measure();
         }
-        maze
+        let rooms = plan.rooms().iter();
+        maze.rooms = rooms
+            .map(|room| maze.survey(room))
+            .collect::<Option<Vec<Room>>>()?;
+        Some(maze)
+    }
+
+    /// The rooms of a maze made by [`Maze::new`].
+    pub fn rooms(&self) -> &[Room] {
+        &self.rooms
+    }
+
+    fn survey(&self, room: &PlannedRoom) -> Option<Room> {
+        let to_opening = |at: Vec2| {
+            let openings = room.openings.iter();
+            openings
+                .map(|opening| at.distance_squared(*opening))
+                .fold(f32::MAX, f32::min)
+        };
+        let deepest = (0..self.clearances.len())
+            .filter(|&node| self.clearances[node] >= AROUND_THE_DEEPEST)
+            .map(|node| self.place(node))
+            .filter(|at| room.grounds.iter().any(|ground| ground.contains(*at)))
+            .max_by(|a, b| to_opening(*a).total_cmp(&to_opening(*b)))?;
+        Some(Room {
+            deepest,
+            is_dead_end: room.openings.len() == 1,
+            is_start: room
+                .grounds
+                .iter()
+                .any(|ground| ground.contains(Vec2::ZERO)),
+        })
     }
 
     #[cfg(test)]
@@ -55,6 +106,7 @@ impl Maze {
             across,
             down,
             corner: -cells * SPACING,
+            rooms: Vec::new(),
         }
     }
 
@@ -243,7 +295,7 @@ mod tests {
     const SIZE: Vec2 = Vec2::new(3600.0, 1920.0);
 
     fn mazes() -> impl Iterator<Item = (u64, Maze)> {
-        (0..30).map(|seed| (seed, Maze::new(seed, SIZE, 72.0)))
+        (0..30).map(|seed| (seed, Maze::new(seed, SIZE, 72.0, 6 + seed as usize % 19)))
     }
 
     fn reached_by(maze: &Maze, radius: f32) -> Vec<bool> {
@@ -283,9 +335,25 @@ mod tests {
 
     #[test]
     fn another_seed_is_another_maze_and_the_same_seed_is_the_same() {
-        let [a, again, b] = [1, 1, 2].map(|seed| Maze::new(seed, SIZE, 72.0).clearances);
+        let [a, again, b] = [1, 1, 2].map(|seed| Maze::new(seed, SIZE, 72.0, 24).clearances);
         assert!(a == again);
         assert!(a != b);
+    }
+
+    #[test]
+    fn every_room_has_a_deepest_place_that_can_be_walked_to() {
+        for (seed, maze) in mazes() {
+            assert_eq!(maze.rooms().len(), 6 + seed as usize % 19, "seed {seed}");
+            let starts = maze.rooms().iter().filter(|room| room.is_start).count();
+            assert_eq!(starts, 1, "seed {seed}");
+            let reached = reached_by(&maze, WIDEST_BODY);
+            for room in maze.rooms() {
+                let node = (0..reached.len())
+                    .find(|&node| maze.place(node) == room.deepest)
+                    .unwrap();
+                assert!(reached[node], "seed {seed}: {room:?}");
+            }
+        }
     }
 
     #[test]

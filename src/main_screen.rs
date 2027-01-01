@@ -46,9 +46,9 @@ const HELP: [(&str, &str); 7] = [
     ),
     (
         "The rooms",
-        "You fight in a maze of rooms, another one each time. Rock stops you, them and \
-         everything that flies. They know the way to you: meet them in an opening, and \
-         beware of dead ends.",
+        "Every wave is fought in another maze of rooms, with more rooms each time. Rock \
+         stops you, them and everything that flies. They know the way to you: meet them in \
+         an opening. At the end of some dead ends lies a guarded pile of gold.",
     ),
     (
         "Cast order",
@@ -64,7 +64,7 @@ const HELP: [(&str, &str); 7] = [
     ),
     (
         "Gold and the shop",
-        "The dead drop gold. Walk over it before the wave ends, or it is lost. Between waves \
+        "Most of the dead drop gold. Walk over it before the wave ends, or it is lost. Between waves \
          your wounds close, and gold buys spells, wands and [[item|items]]. A bought spell \
          lies in your [[bag]]: drag it into a wand, or it is never cast. Selling a spell \
          gives back half its price in gold.",

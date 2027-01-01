@@ -18,7 +18,8 @@ rather than finished weapons.
 - **Wand crafting** — spells sit in the slots in order and are cast left to right. A
   modifier changes the next projectile, a multicast casts the next few at once, and a
   trigger casts what follows it where its projectile hits.
-- **Shop** — enemies drop gold; between waves it buys spells, wands and stat items.
+- **Shop** — enemies drop gold and rooms hide it; between waves it buys spells, wands and
+  stat items.
 
 ## Starting spells
 
@@ -78,10 +79,18 @@ None to begin with.
 One level, about three screens wide and three high, with a bank of earth around it. The
 picture follows the player and stops at the bank.
 
-The level is a maze of rooms with raised rock between them, another one in every run.
+The level is a maze of rooms with raised rock between them, another one in every wave. The
+first has 6 large rooms, and every wave adds 2, so the last has 24 small ones. A wave starts
+with the player in the middle.
+
 Rooms differ in size and shape, some are corridors, and in some stands a pillar. Every
 room can be reached. Some are dead ends, and a few loops let the player escape a chase.
 Every opening is wide enough for the largest enemy.
+
+Two rooms away from the start hold a pile of gold, later up to five, dead ends before
+others. Three enemies stand guard at each until they see the player or are hurt. Guards
+and piles are part of what a wave brings: a third of its gold lies in piles, and every
+third enemy killed drops none.
 
 Rock stops everybody and everything that flies: a Spark is spent on it, a Bomb and what a
 Trigger spark carries go off at it, and Bounce ricochets off it. A blast does not reach
