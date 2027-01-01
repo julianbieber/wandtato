@@ -9,7 +9,7 @@ use bevy::{
     ui_widgets::Activate,
 };
 
-use super::{Pause, Phase};
+use super::{Pause, Phase, tally::summary};
 use crate::{
     screens::Screen,
     theme::{button, heading},
@@ -55,9 +55,11 @@ fn show_lost(mut commands: Commands) {
 fn run_over(phase: Phase, title: &'static str) -> impl Scene {
     bsn! {
         DespawnOnExit<Phase>({phase})
-        @panel(30.0)
+        @panel(60.0)
         Children [
             @heading(title, TITLE_SIZE)
+            --
+            @summary()
             --
             @button(bsn_list! { Text("Try again") ThemedText })
             on(restart)

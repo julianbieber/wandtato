@@ -45,6 +45,11 @@ pub struct GoldPiece;
 #[derive(Resource, Default)]
 struct Kills(u32);
 
+/// Triggered when the player picks gold up, with how much it was. Gold from a sale is
+/// not picked up.
+#[derive(Event)]
+pub struct Collected(pub u32);
+
 fn fill_purse(start: Res<DebugStart>, mut gold: ResMut<Gold>) {
     *gold = Gold(start.gold);
 }
@@ -103,6 +108,7 @@ fn pick_up(
     for (piece, piece_at, radius) in &pieces {
         if touching(piece_at, *radius, player_at, Radius(stats.reach)) {
             gold.0 += PIECE_VALUE;
+            commands.trigger(Collected(PIECE_VALUE));
             commands.entity(piece).despawn();
         }
     }

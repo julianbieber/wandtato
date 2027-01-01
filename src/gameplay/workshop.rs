@@ -217,7 +217,7 @@ fn lay_out_wands(
     }
 }
 
-fn wand_label(text: impl Into<String>, size: f32, width: f32) -> impl Bundle {
+pub fn wand_label(text: impl Into<String>, size: f32, width: f32) -> impl Bundle {
     (
         written(text, size, BONE),
         LineHeight::RelativeToFont(1.0),
@@ -267,20 +267,23 @@ fn spawn_sell_area(commands: &mut Commands, row: Entity) {
 
 fn spawn_slot(commands: &mut Commands, row: Entity, slot: Slot) {
     commands
-        .spawn((
-            slot,
-            Node {
-                width: px(SLOT_WIDTH),
-                height: px(SLOT_HEIGHT),
-                border: px(2).all(),
-                padding: px(1).all(),
-                ..default()
-            },
-            BorderColor::all(DRIED_BLOOD),
-            BackgroundColor(HOLLOW),
-            ChildOf(row),
-        ))
+        .spawn((slot, slot_frame(), ChildOf(row)))
         .observe(drop_spell);
+}
+
+/// An empty slot, to be filled with a [`spell_tile`].
+pub fn slot_frame() -> impl Bundle {
+    (
+        Node {
+            width: px(SLOT_WIDTH),
+            height: px(SLOT_HEIGHT),
+            border: px(2).all(),
+            padding: px(1).all(),
+            ..default()
+        },
+        BorderColor::all(DRIED_BLOOD),
+        BackgroundColor(HOLLOW),
+    )
 }
 
 fn lay_out_shop(row: On<Add<ShopRow>>, shop: Res<Shop>, mut commands: Commands) {
@@ -503,7 +506,7 @@ fn update_sell_area(
     border.set_if_neq(BorderColor::all(color));
 }
 
-fn card_text(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+pub fn card_text(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (written(text, size, color), LineHeight::RelativeToFont(1.1))
 }
 
@@ -519,7 +522,8 @@ fn written(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     )
 }
 
-fn spell_tile(spell: Spell) -> impl Bundle {
+/// A spell as it lies in a slot, filling it, with a tooltip.
+pub fn spell_tile(spell: Spell) -> impl Bundle {
     (
         SpellTile(spell),
         spell_tooltip(spell),
