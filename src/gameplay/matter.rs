@@ -310,7 +310,6 @@ mod tests {
     use super::*;
     use crate::gameplay::{
         Pause,
-        arena::ARENA_SIZE,
         bolt::{BoltPlugin, bolt},
         combat::{CombatPlugin, Hit},
         enemy::{Enemy, EnemyPlugin, Kind, enemy_of_kind},
@@ -328,6 +327,16 @@ mod tests {
             CombatPlugin,
             EnemyPlugin,
             ProjectilePlugin,
+            BoltPlugin,
+            move_grains,
+            throwing::listen,
+        ))
+    }
+
+    fn player_under_fire() -> App {
+        playing((
+            CombatPlugin,
+            PlayerPlugin,
             BoltPlugin,
             move_grains,
             throwing::listen,
@@ -437,13 +446,7 @@ mod tests {
 
     #[test]
     fn a_bolt_throws_the_players_blood_onwards() {
-        let mut app = playing((
-            CombatPlugin,
-            PlayerPlugin,
-            BoltPlugin,
-            move_grains,
-            throwing::listen,
-        ));
+        let mut app = player_under_fire();
         app.world_mut()
             .spawn(bolt(10.0, Vec2::new(-30.0, 0.0), Vec2::ZERO));
         run_frames(&mut app, 1);
@@ -470,7 +473,7 @@ mod tests {
 
     #[test]
     fn what_ends_at_the_edge_throws_chips_back() {
-        let edge = Vec2::new(ARENA_SIZE.x / 2.0, 0.0);
+        let edge = clamp_to_arena(Vec2::new(1e6, 0.0), 0.0);
         let mut app = fight();
         shoot(&mut app, Spell::Spark, edge - 10.0 * Vec2::X, Vec2::X);
         run_frames(&mut app, 1);
@@ -478,7 +481,12 @@ mod tests {
         assert!(!from_spark.is_empty());
         assert!(drift(&from_spark).x < -50.0);
 
-        let mut app = fight();
+        let mut app = player_under_fire();
+        let mut players = app
+            .world_mut()
+            .query_filtered::<&mut Transform, With<Player>>();
+        let mut player = players.single_mut(app.world_mut()).unwrap();
+        player.translation = (edge - 200.0 * Vec2::X).extend(0.0);
         app.world_mut().spawn(bolt(1.0, edge - Vec2::X, edge));
         run_frames(&mut app, 2);
         assert!(!flying(&app, Matter::Chip).is_empty());
@@ -509,7 +517,7 @@ mod tests {
 
     #[test]
     fn grains_bounce_off_the_edge_and_never_lie_beyond_it() {
-        let corner = ARENA_SIZE / 2.0;
+        let corner = clamp_to_arena(Vec2::splat(1e6), 0.0);
         let mut grains = thrown(Matter::Chip, 2000, corner - 5.0);
         for _ in 0..600 {
             grains.pass(FRAME);

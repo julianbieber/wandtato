@@ -215,7 +215,6 @@ fn place(cell: IVec2) -> (IVec2, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gameplay::arena::ARENA_SIZE;
 
     fn grain(matter: Matter) -> Grain {
         Grain { matter, shade: 0 }
@@ -252,7 +251,7 @@ mod tests {
 
     #[test]
     fn a_heap_at_the_edge_stays_inside() {
-        let corner = ARENA_SIZE / 2.0;
+        let corner = clamp_to_arena(Vec2::splat(1e6), 0.0);
         let lying = poured(Matter::Earth, 800, corner - 1.0);
         assert_eq!(lying.count(), 800);
         assert!(lying.cells().all(is_inside));
