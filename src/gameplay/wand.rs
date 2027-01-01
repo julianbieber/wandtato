@@ -194,10 +194,10 @@ fn fire(
     mut commands: Commands,
 ) {
     let from = player.translation.truncate();
-    let target = nearest(
-        &level,
+    let target = level.nearest_in_sight(
         from,
         enemies.iter().map(|at| at.translation.truncate()),
+        ROOM_FOR_A_SHOT,
     );
     for mut wand in &mut wands {
         wand.pass_time(time.delta());
@@ -210,17 +210,6 @@ fn fire(
         let direction = (target - from).normalize_or(Vec2::X);
         release(cast.shots, from, direction, &level, &mut commands);
     }
-}
-
-fn nearest(level: &Level, from: Vec2, targets: impl Iterator<Item = Vec2>) -> Option<Vec2> {
-    let mut targets: Vec<Vec2> = targets.collect();
-    targets.sort_by(|a, b| {
-        from.distance_squared(*a)
-            .total_cmp(&from.distance_squared(*b))
-    });
-    targets
-        .into_iter()
-        .find(|target| level.has_free_line(from, *target, ROOM_FOR_A_SHOT))
 }
 
 #[cfg(test)]
@@ -241,19 +230,6 @@ mod tests {
         speed: 0.0,
         damage: 0.0,
     };
-
-    #[test]
-    fn the_nearest_target_is_picked() {
-        let targets = [Vec2::new(9.0, 0.0), Vec2::new(0.0, -3.0), Vec2::splat(5.0)];
-        assert_eq!(
-            nearest(&Level::default(), Vec2::ZERO, targets.into_iter()),
-            Some(targets[1])
-        );
-        assert_eq!(
-            nearest(&Level::default(), Vec2::ZERO, std::iter::empty()),
-            None
-        );
-    }
 
     fn wand(slots: &[Option<Spell>], mana: f32, max_mana: f32) -> Wand {
         let design = Design {
@@ -498,17 +474,5 @@ mod tests {
         assert_eq!(health(struck), 65.0);
         assert_eq!(health(beside), 75.0);
         assert_eq!(health(beyond), 100.0);
-    }
-
-    #[test]
-    fn a_target_behind_a_wall_is_left_for_one_that_can_be_hit() {
-        let level = Level::with_a_wall_from_100_to_160_open_around_y_250();
-        let behind = Vec2::new(200.0, 0.0);
-        let free = Vec2::new(-400.0, 0.0);
-        assert_eq!(
-            nearest(&level, Vec2::ZERO, [behind, free].into_iter()),
-            Some(free)
-        );
-        assert_eq!(nearest(&level, Vec2::ZERO, [behind].into_iter()), None);
     }
 }

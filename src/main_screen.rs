@@ -106,13 +106,14 @@ const GLOSSARY: [(&str, &str, &str); 9] = [
         "modifier",
         "Modifier",
         "Changes the next [[projectile]] to its right. Damage up makes it hit harder, Bounce \
-         makes it ricochet. With no projectile after it, it is wasted.",
+         makes it ricochet, Pierce sends it through three enemies, and Homing turns it \
+         towards the nearest one. With no projectile after it, it is wasted.",
     ),
     (
         "multicast",
         "Multicast",
         "Casts several spells at once. Double cast takes the next two to its right and \
-         releases them together.",
+         releases them together, Triple cast the next three.",
     ),
     (
         "trigger",

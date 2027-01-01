@@ -272,7 +272,12 @@ fn fill(wand: &mut Wand, bag: &mut Bag) {
 fn is_projectile(spell: Spell) -> bool {
     match spell {
         Spell::Spark | Spell::Bomb | Spell::TriggerSpark => true,
-        Spell::DoubleCast | Spell::DamageUp | Spell::Bounce => false,
+        Spell::DoubleCast
+        | Spell::TripleCast
+        | Spell::DamageUp
+        | Spell::Bounce
+        | Spell::Pierce
+        | Spell::Homing => false,
     }
 }
 
@@ -449,7 +454,8 @@ mod tests {
         app.update();
         app.insert_resource(Gold(500));
         shop_until_the_next_wave(&mut app);
-        assert!(app.world().resource::<Gold>().0 < 20);
+        let wanted = app.world().resource::<Shop>().reroll_price() + dearest_item();
+        assert!(app.world().resource::<Gold>().0 < wanted);
         assert!(
             app.world()
                 .resource::<Bag>()

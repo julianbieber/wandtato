@@ -27,8 +27,11 @@ rather than finished weapons.
 | Spark | projectile | fast, cheap, low damage |
 | Bomb | projectile | slow, explodes on hit |
 | Double cast | multicast | casts the next two spells together |
+| Triple cast | multicast | casts the next three spells together |
 | Damage up | modifier | next projectile deals more damage |
 | Bounce | modifier | next projectile ricochets |
+| Pierce | modifier | next projectile flies through the first three enemies it hits |
+| Homing | modifier | next projectile turns towards the nearest enemy |
 | Trigger spark | trigger | on hit, casts the next spell from the impact |
 
 ## Controls
