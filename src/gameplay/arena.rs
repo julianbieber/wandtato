@@ -1,5 +1,5 @@
-//! The level a run is played in: which places are inside it, and the land it is made
-//! of. The only module that knows the level's shape.
+//! The level a run is played in: which places are inside it, what its walls stop, and
+//! the land it is made of. Everything that asks about the level's shape asks here.
 
 use std::f32::consts::{SQRT_2, TAU};
 
@@ -13,11 +13,18 @@ use bevy::{
     time::Real,
 };
 
-use super::light::{Lights, LitMaterial, lit_material};
+use super::{
+    light::{Lights, LitMaterial, lit_material},
+    maze::Maze,
+};
 use crate::screens::Screen;
 
-const ARENA_SIZE: Vec2 = Vec2::new(3600.0, 1920.0);
+pub const ARENA_SIZE: Vec2 = Vec2::new(3600.0, 1920.0);
 const VISIBLE_BANK: f32 = 40.0;
+
+const LONGEST_STEP: f32 = 12.0;
+const SHORTEST_STEP: f32 = 2.0;
+const SLACK: f32 = 0.1;
 
 const GROUND_Z: f32 = -10.0;
 const TILE: f32 = 896.0;
@@ -31,6 +38,7 @@ const FOOT: f32 = 7.0;
 const SLABS: f32 = 20.0;
 const CREST: f32 = 34.0;
 const ABYSS: f32 = 72.0;
+const DARKER_INSIDE_ROCK: f32 = 0.6;
 
 const EARTH: Srgba = Srgba::rgb(0.29, 0.23, 0.18);
 const LOAM: Srgba = Srgba::rgb(0.37, 0.31, 0.25);
@@ -50,16 +58,112 @@ impl Plugin for ArenaPlugin {
     }
 }
 
-/// The point nearest to `position` at which a body of `radius` is wholly inside the
-/// arena.
-pub fn clamp_to_arena(position: Vec2, radius: f32) -> Vec2 {
-    let limit = ARENA_SIZE / 2.0 - Vec2::splat(radius);
-    position.clamp(-limit, limit)
+/// Gives every run a maze. Without it the level is one open field.
+pub fn raise_walls(app: &mut App) {
+    app.init_resource::<MazeSeed>()
+        .add_systems(OnEnter(Screen::Gameplay), enter_maze);
 }
 
-/// Whether a body of `radius` at `position` is wholly inside the arena.
-pub fn is_inside(position: Vec2, radius: f32) -> bool {
-    clamp_to_arena(position, radius) == position
+/// Decides the mazes of the coming runs. By default every run gets another one.
+#[derive(Resource, Clone, Copy, Default)]
+pub struct MazeSeed(pub Option<u64>);
+
+fn enter_maze(seed: Res<MazeSeed>, time: Res<Time<Real>>, mut level: ResMut<Level>) {
+    let seed = seed.0.unwrap_or(time.elapsed().as_nanos() as u64);
+    *level = Level {
+        maze: Some(Maze::new(seed, ARENA_SIZE, ABYSS)),
+    };
+}
+
+/// The shape of the level that is played. The default is one open field without walls.
+#[derive(Resource, Default)]
+pub struct Level {
+    maze: Option<Maze>,
+}
+
+impl Level {
+    #[cfg(test)]
+    pub fn with_maze(seed: u64) -> Self {
+        Self {
+            maze: Some(Maze::new(seed, ARENA_SIZE, ABYSS)),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_a_wall_from_100_to_160_open_around_y_250() -> Self {
+        let open = |at: Vec2| {
+            let beside_the_wall = (at.x - 130.0).abs() - 30.0;
+            beside_the_wall.max(65.0 - (at.y - 250.0).abs())
+        };
+        Self {
+            maze: Some(Maze::shaped(open, ARENA_SIZE, ABYSS)),
+        }
+    }
+
+    /// How far `at` is from the nearest wall. Negative inside one.
+    pub fn clearance(&self, at: Vec2) -> f32 {
+        let to_edge = -beyond_edge(at);
+        match &self.maze {
+            Some(maze) => maze.clearance(at).min(to_edge),
+            None => to_edge,
+        }
+    }
+
+    /// The point nearest to `position` at which a body of `radius` is wholly inside the
+    /// level and outside its walls. For a body on the move [`Level::walk`] is the one to
+    /// ask: the nearest point may be on the other side of a wall.
+    pub fn clamp(&self, position: Vec2, radius: f32) -> Vec2 {
+        let limit = ARENA_SIZE / 2.0 - Vec2::splat(radius);
+        let position = position.clamp(-limit, limit);
+        match &self.maze {
+            Some(maze) if maze.clearance(position) < radius - SLACK => {
+                maze.nearest_open(position, radius)
+            }
+            _ => position,
+        }
+    }
+
+    /// Whether a body of `radius` at `position` is wholly inside the level and outside
+    /// its walls.
+    pub fn has_room(&self, position: Vec2, radius: f32) -> bool {
+        self.clearance(position) >= radius - SLACK
+    }
+
+    /// Where a body of `radius` that is at `from` gets on its way to `to`. It slides
+    /// along the walls it meets and never comes through one, however far `to` is.
+    pub fn walk(&self, from: Vec2, to: Vec2, radius: f32) -> Vec2 {
+        let steps = (from.distance(to) / LONGEST_STEP).ceil().max(1.0);
+        let step = (to - from) / steps;
+        (0..steps as usize).fold(from, |at, _| self.clamp(at + step, radius))
+    }
+
+    /// The first place inside a wall on the straight line from `from` to `to`, or `None`
+    /// if the line is free.
+    pub fn wall_between(&self, from: Vec2, to: Vec2) -> Option<Vec2> {
+        self.block_between(from, to, 0.0)
+    }
+
+    /// Whether a body of `radius` can go straight from `from` to `to`.
+    pub fn has_free_line(&self, from: Vec2, to: Vec2, radius: f32) -> bool {
+        self.block_between(from, to, radius).is_none()
+    }
+
+    fn block_between(&self, from: Vec2, to: Vec2, radius: f32) -> Option<Vec2> {
+        let length = from.distance(to);
+        let direction = (to - from).normalize_or_zero();
+        let mut clearance = self.clearance(from);
+        let mut walked = 0.0;
+        while walked < length {
+            walked = length.min(walked + (clearance - radius).max(SHORTEST_STEP));
+            let at = from + direction * walked;
+            let next = self.clearance(at);
+            if next < radius - SLACK && next < clearance {
+                return Some(at);
+            }
+            clearance = next;
+        }
+        None
+    }
 }
 
 /// What a picture of `size` shows of the level when it is centred as near to `around`
@@ -71,7 +175,7 @@ pub fn frame(around: Vec2, size: Vec2) -> Rect {
 }
 
 fn lay_ground(app: &mut App) {
-    app.add_systems(OnEnter(Screen::Gameplay), spawn_ground);
+    app.add_systems(OnEnter(Screen::Gameplay), spawn_ground.after(enter_maze));
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -110,12 +214,13 @@ impl Material2d for Ground {
 
 fn spawn_ground(
     time: Res<Time<Real>>,
+    level: Res<Level>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Ground>>,
     mut commands: Commands,
 ) {
-    let land = Land::new(time.elapsed().as_nanos() as u32);
+    let land = Land::new(time.elapsed().as_nanos() as u32, &level);
     let (slopes, colors) = land.draw_tile();
     let (rim_slopes, rim_colors) = land.draw_rim();
     commands.spawn((
@@ -169,13 +274,14 @@ impl Canvas {
     }
 }
 
-struct Land {
+struct Land<'a> {
     seed: u32,
+    level: &'a Level,
 }
 
-impl Land {
-    fn new(seed: u32) -> Self {
-        Self { seed }
+impl<'a> Land<'a> {
+    fn new(seed: u32, level: &'a Level) -> Self {
+        Self { seed, level }
     }
 
     fn draw_tile(&self) -> (Image, Image) {
@@ -240,13 +346,16 @@ impl Land {
     }
 
     fn rim_color(&self, at: Vec2) -> Srgba {
-        let outside = outside_arena(at);
+        let outside = -self.level.clearance(at);
         if outside <= -FOOT {
             return Srgba::NONE;
         }
         let bank = smoothstep(0.0, 8.0, outside);
         let foot = 1.0 - 0.6 * smoothstep(FOOT, 0.0, outside.abs());
-        let fall = smoothstep(ABYSS - 4.0, CREST, outside + 9.0 * self.noise(15, at, 41.0));
+        let ragged = 9.0 * self.noise(15, at, 41.0);
+        let inwards = smoothstep(CREST - 12.0, ABYSS, outside + ragged);
+        let fall = smoothstep(ABYSS - 4.0, CREST, beyond_edge(at) + ragged)
+            * (1.0 - DARKER_INSIDE_ROCK * inwards);
         let color = LinearRgba::from(BANK * (foot * fall * self.speckle(at))) * bank;
         let ground_left = (1.0 - bank) * foot.powf(2.2);
         color.with_alpha(1.0 - ground_left).into()
@@ -262,13 +371,13 @@ impl Land {
     }
 
     fn bank(&self, at: Vec2) -> f32 {
-        let outside = outside_arena(at);
+        let outside = -self.level.clearance(at);
         if outside <= 0.0 {
             return 0.0;
         }
         let ragged = 1.0 + 0.5 * self.noise(6, at, 20.0) + 0.2 * self.noise(7, at, 53.0);
         BANK_HEIGHT * ragged * smoothstep(0.0, BANK_WIDTH, outside)
-            - 60.0 * smoothstep(CREST, ABYSS, outside)
+            - 60.0 * smoothstep(CREST, ABYSS, beyond_edge(at))
     }
 
     fn cracks(&self, at: Vec2) -> f32 {
@@ -320,7 +429,7 @@ impl Land {
     }
 }
 
-fn outside_arena(at: Vec2) -> f32 {
+fn beyond_edge(at: Vec2) -> f32 {
     let beyond = at.abs() - ARENA_SIZE / 2.0;
     beyond.max(Vec2::ZERO).length() + beyond.max_element().min(0.0)
 }
@@ -404,7 +513,7 @@ mod tests {
     #[test]
     fn a_body_stops_with_its_edge_on_the_wall() {
         assert_eq!(
-            clamp_to_arena(Vec2::new(10_000.0, -10_000.0), 10.0),
+            Level::default().clamp(Vec2::new(10_000.0, -10_000.0), 10.0),
             Vec2::new(1790.0, -950.0)
         );
     }
@@ -412,15 +521,15 @@ mod tests {
     #[test]
     fn a_position_inside_is_unchanged() {
         let inside = Vec2::new(12.0, -34.0);
-        assert_eq!(clamp_to_arena(inside, 10.0), inside);
+        assert_eq!(Level::default().clamp(inside, 10.0), inside);
     }
 
     #[test]
     fn a_body_that_touches_the_wall_is_inside_and_one_that_reaches_into_it_is_not() {
         let wall = ARENA_SIZE.x / 2.0;
         for side in [-1.0, 1.0] {
-            assert!(is_inside(Vec2::new(side * (wall - 10.0), 0.0), 10.0));
-            assert!(!is_inside(Vec2::new(side * (wall - 9.0), 0.0), 10.0));
+            assert!(Level::default().has_room(Vec2::new(side * (wall - 10.0), 0.0), 10.0));
+            assert!(!Level::default().has_room(Vec2::new(side * (wall - 9.0), 0.0), 10.0));
         }
     }
 
@@ -449,7 +558,8 @@ mod tests {
 
     #[test]
     fn the_land_goes_on_without_a_seam_where_its_tile_repeats() {
-        let land = Land::new(3);
+        let level = Level::default();
+        let land = Land::new(3, &level);
         for along in 0..200 {
             let along = along as f32 * TILE / 200.0;
             for (edge, step) in [
@@ -482,7 +592,9 @@ mod tests {
 
     #[test]
     fn every_run_lays_the_patches_of_its_ground_elsewhere_and_centres_none_on_the_start() {
-        let layouts: Vec<Vec2> = (0..20).map(|seed| Land::new(seed).patches_from()).collect();
+        let layouts: Vec<Vec2> = (0..20)
+            .map(|seed| Land::new(seed, &Level::default()).patches_from())
+            .collect();
         for (index, layout) in layouts.iter().enumerate() {
             assert_eq!(layout.fract(), Vec2::splat(0.5));
             assert!(!layouts[..index].contains(layout));
@@ -493,7 +605,8 @@ mod tests {
     fn the_land_rises_right_behind_the_line_that_stops_a_body() {
         let edge = ARENA_SIZE / 2.0;
         for seed in 0..20 {
-            let land = Land::new(seed);
+            let level = Level::default();
+            let land = Land::new(seed, &level);
             for along in -9..=9 {
                 let along = along as f32 / 10.0;
                 for (foot, out) in [
@@ -514,7 +627,8 @@ mod tests {
     #[test]
     fn the_ground_is_uneven_but_flat_enough_to_draw_its_slopes() {
         for seed in 0..5 {
-            let land = Land::new(seed);
+            let level = Level::default();
+            let land = Land::new(seed, &level);
             let slopes: Vec<f32> = all_over_a_tile()
                 .map(|at| (land.height(at + Vec2::X * TILE_TEXEL) - land.height(at)) / TILE_TEXEL)
                 .collect();
@@ -531,11 +645,37 @@ mod tests {
     fn the_ground_is_much_darker_than_gold_everywhere() {
         let gold = Color::srgb(0.85, 0.55, 0.1).luminance();
         for seed in 0..5 {
-            let land = Land::new(seed);
+            let level = Level::default();
+            let land = Land::new(seed, &level);
             let brightest = all_over_a_tile()
                 .map(|at| land.color(at).luminance())
                 .fold(0.0, f32::max);
             assert!(brightest < gold / 1.5, "{brightest} against {gold}");
         }
+    }
+
+    #[test]
+    fn a_body_slides_along_a_wall_and_never_comes_through_it() {
+        let level = Level::with_a_wall_from_100_to_160_open_around_y_250();
+        let at = level.walk(Vec2::ZERO, Vec2::new(900.0, 60.0), 16.0);
+        assert!((at.x - 84.0).abs() < 1.0, "{at}");
+        assert!(at.y > 50.0, "{at}");
+        let through = level.walk(Vec2::new(0.0, 250.0), Vec2::new(900.0, 250.0), 24.0);
+        assert!(through.distance(Vec2::new(900.0, 250.0)) < 1.0, "{through}");
+    }
+
+    #[test]
+    fn a_line_is_free_through_an_opening_as_wide_as_the_body_and_not_through_a_wall() {
+        let level = Level::with_a_wall_from_100_to_160_open_around_y_250();
+        let is_free =
+            |y: f32, radius| level.has_free_line(Vec2::new(0.0, y), Vec2::new(300.0, y), radius);
+        assert!(is_free(250.0, 24.0));
+        assert!(is_free(200.0, 0.0));
+        assert!(!is_free(200.0, 24.0));
+        assert!(!is_free(0.0, 0.0));
+        let wall = level
+            .wall_between(Vec2::ZERO, Vec2::new(300.0, 0.0))
+            .unwrap();
+        assert!((100.0..104.0).contains(&wall.x), "{wall}");
     }
 }

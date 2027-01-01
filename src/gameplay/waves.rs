@@ -1,6 +1,6 @@
 //! The waves of a run: how long they last, how hard they are, and when, where and as
-//! which kind their enemies arrive. Enemies the player has left far behind arrive again
-//! nearby.
+//! which kind their enemies arrive. Enemies with too long a way to the player arrive
+//! again nearby.
 
 use std::time::Duration;
 
@@ -8,20 +8,24 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
-    arena::{clamp_to_arena, is_inside},
+    arena::Level,
     camera::battlefield,
     combat::Health,
     debug_start::DebugStart,
     enemy::{Enemy, Kind, WalkedFrom, enemy_of_kind},
     hud::WaveReadout,
+    maze::WIDEST_BODY,
     player::Player,
+    ways::{Ways, find_ways, keep_ways},
 };
 use crate::screens::Screen;
 
 pub const WAVES: u32 = 10;
 const WAVE_LENGTH: Duration = Duration::from_secs(30);
 const MOST_ATTEMPTS: u32 = 64;
-const LEFT_BEHIND: f32 = 120.0;
+const LONGEST_DETOUR: f32 = 560.0;
+const LEFT_BEHIND: f32 = 1700.0;
+const FAR_OUT_OF_SIGHT: f32 = 120.0;
 const FIRST_WAVE_WITH_RUNNERS: u32 = 3;
 const FIRST_WAVE_WITH_SPITTERS: u32 = 4;
 const FIRST_WAVE_WITH_BRUTES: u32 = 5;
@@ -30,6 +34,7 @@ pub struct WavesPlugin;
 
 impl Plugin for WavesPlugin {
     fn build(&self, app: &mut App) {
+        keep_ways(app);
         app.init_resource::<DebugStart>()
             .add_systems(OnEnter(Screen::Gameplay), start_first_wave)
             .add_systems(OnEnter(Phase::Break), restore_health)
@@ -39,6 +44,7 @@ impl Plugin for WavesPlugin {
                 (
                     (return_stragglers, send_enemies, count_down)
                         .chain()
+                        .after(find_ways)
                         .in_set(Step::Move),
                     update_wave_readout.run_if(in_state(Screen::Gameplay)),
                 ),
@@ -102,6 +108,8 @@ fn restore_health(mut health: Single<&mut Health, With<Player>>) {
 fn send_enemies(
     time: Res<Time>,
     player: Single<&Transform, With<Player>>,
+    level: Res<Level>,
+    ways: Res<Ways>,
     mut wave: ResMut<Wave>,
     mut commands: Commands,
 ) {
@@ -112,7 +120,7 @@ fn send_enemies(
     } = difficulty(wave.number);
     wave.arrivals.tick(time.delta());
     for _ in 0..wave.arrivals.times_finished_this_tick() {
-        let position = arrival_point(wave.sent, player.translation.truncate());
+        let position = arrival_point(wave.sent, player.translation.truncate(), &level, &ways);
         let kind = arrival_kind(wave.number, wave.sent);
         wave.sent += 1;
         commands.spawn(enemy_of_kind(kind, grunt, grunt_health, position));
@@ -121,14 +129,21 @@ fn send_enemies(
 
 fn return_stragglers(
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
+    level: Res<Level>,
+    ways: Res<Ways>,
     mut enemies: Query<(&mut Transform, &mut WalkedFrom), With<Enemy>>,
     mut wave: ResMut<Wave>,
 ) {
     let player = player.translation.truncate();
-    let near = battlefield(player).inflate(LEFT_BEHIND);
+    let near = battlefield(player).inflate(FAR_OUT_OF_SIGHT);
     for (mut enemy, mut walked_from) in &mut enemies {
-        if !near.contains(enemy.translation.truncate()) {
-            let position = arrival_point(wave.returned, player);
+        let at = enemy.translation.truncate();
+        let is_behind = || {
+            ways.length(&level, at)
+                .is_none_or(|length| length > LEFT_BEHIND)
+        };
+        if !near.contains(at) && is_behind() {
+            let position = arrival_point(wave.returned, player, &level, &ways);
             wave.returned += 1;
             enemy.translation = position.extend(enemy.translation.z);
             walked_from.0 = position;
@@ -166,7 +181,7 @@ fn arrival_kind(wave: u32, index: u32) -> Kind {
     }
 }
 
-fn arrival_point(index: u32, player: Vec2) -> Vec2 {
+fn arrival_point(index: u32, player: Vec2, level: &Level, ways: &Ways) -> Vec2 {
     const GOLDEN: f32 = 0.618_034;
     const ANOTHER: f32 = 0.414_214;
     let battlefield = battlefield(player);
@@ -174,10 +189,25 @@ fn arrival_point(index: u32, player: Vec2) -> Vec2 {
         let along = index as f32 * GOLDEN + attempt as f32 * ANOTHER;
         edge_point(battlefield, along.fract())
     };
-    (0..MOST_ATTEMPTS)
-        .map(place)
-        .find(|point| is_inside(*point, 0.0))
-        .unwrap_or_else(|| clamp_to_arena(place(0), 0.0))
+    let mut nearest = (f32::MAX, None);
+    for point in (0..MOST_ATTEMPTS).map(place) {
+        if !level.has_room(point, WIDEST_BODY) {
+            continue;
+        }
+        let Some(length) = ways.length(level, point) else {
+            continue;
+        };
+        let detour = length - point.distance(player);
+        if detour <= LONGEST_DETOUR {
+            return point;
+        }
+        if detour < nearest.0 {
+            nearest = (detour, Some(point));
+        }
+    }
+    nearest
+        .1
+        .unwrap_or_else(|| level.clamp(place(0), WIDEST_BODY))
 }
 
 fn edge_point(area: Rect, fraction: f32) -> Vec2 {
@@ -353,7 +383,7 @@ mod tests {
     fn an_enemy_left_far_behind_arrives_again_near_the_player_with_the_health_it_had() {
         let mut app = run();
         let grunt = difficulty(1).grunt;
-        let [near, far] = [600.0, 1500.0].map(|x| {
+        let [near, far] = [600.0, 1760.0].map(|x| {
             let enemy = enemy_of_kind(Kind::Grunt, grunt, 7.0, Vec2::new(x, 0.0));
             app.world_mut().spawn(enemy).id()
         });
@@ -363,7 +393,7 @@ mod tests {
             transform.translation.truncate()
         };
         assert_eq!(at(near), Vec2::new(600.0, 0.0));
-        assert_eq!(at(far), arrival_point(0, Vec2::ZERO));
+        assert_eq!(at(far), arrival(0, Vec2::ZERO));
         let health = app.world().get::<Health>(far).unwrap();
         assert_eq!(*health, Health::full(7.0));
     }
@@ -389,7 +419,13 @@ mod tests {
                 let runner = app.world_mut().spawn(runner).id();
                 let cast = next_cast(&[Some(Spell::Spark)], 0).unwrap();
                 let mut commands = app.world_mut().commands();
-                release(cast.shots, Vec2::ZERO, Vec2::X, &mut commands);
+                release(
+                    cast.shots,
+                    Vec2::ZERO,
+                    Vec2::X,
+                    &Level::default(),
+                    &mut commands,
+                );
                 run_frames(&mut app, 10);
                 let health = app.world().get::<Health>(runner).unwrap();
                 health.current == health.max
@@ -408,7 +444,7 @@ mod tests {
             WavesPlugin,
         ));
         let left = Vec2::new(0.0, -1500.0);
-        let arrives = arrival_point(0, Vec2::ZERO);
+        let arrives = arrival(0, Vec2::ZERO);
         let straggler = enemy_of_kind(Kind::Grunt, difficulty(1).grunt, 7.0, left);
         let straggler = app.world_mut().spawn(straggler).id();
         let shot = next_cast(&[Some(Spell::Spark)], 0).unwrap().shots.remove(0);
@@ -530,8 +566,13 @@ mod tests {
         }
     }
 
+    fn arrival(index: u32, player: Vec2) -> Vec2 {
+        let level = Level::default();
+        arrival_point(index, player, &level, &Ways::to(player, &level))
+    }
+
     fn places_to_stand() -> impl Iterator<Item = Vec2> {
-        let corner = clamp_to_arena(Vec2::splat(1e6), 16.0);
+        let corner = Level::default().clamp(Vec2::splat(1e6), 16.0);
         let shares = [-1.0, -0.6, 0.0, 0.3, 1.0];
         shares
             .into_iter()
@@ -543,8 +584,11 @@ mod tests {
         for player in places_to_stand() {
             let seen = frame(player, PICTURE);
             for index in 0..200 {
-                let point = arrival_point(index, player);
-                assert!(is_inside(point, 0.0), "{point} is outside the level");
+                let point = arrival(index, player);
+                assert!(
+                    Level::default().has_room(point, 0.0),
+                    "{point} is outside the level"
+                );
                 let to_picture = point.distance(point.clamp(seen.min, seen.max));
                 assert!((50.0..200.0).contains(&to_picture), "{point} for {player}");
             }
@@ -558,7 +602,7 @@ mod tests {
             for player in places_to_stand() {
                 let seen = frame(player, size).inflate(15.0);
                 for index in 0..200 {
-                    let point = arrival_point(index, player);
+                    let point = arrival(index, player);
                     assert!(!seen.contains(point), "{point} for {player} in {size}");
                 }
             }
@@ -570,14 +614,33 @@ mod tests {
         let from = |player: Vec2, side: Vec2| {
             let seen = frame(player, PICTURE);
             (0..30).any(|index| {
-                let beyond = (arrival_point(index, player) - seen.center()) * side;
+                let beyond = (arrival(index, player) - seen.center()) * side;
                 beyond.element_sum() > (seen.half_size() * side.abs()).element_sum()
             })
         };
-        let corner = clamp_to_arena(Vec2::splat(1e6), 16.0);
+        let corner = Level::default().clamp(Vec2::splat(1e6), 16.0);
         for side in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
             assert!(from(Vec2::ZERO, side), "{side}");
             assert_eq!(from(corner, side), side.element_sum() < 0.0, "{side}");
+        }
+    }
+
+    #[test]
+    fn enemies_arrive_in_a_maze_out_of_sight_with_a_way_to_the_player() {
+        for seed in 0..10 {
+            let level = Level::with_maze(seed);
+            for player in places_to_stand() {
+                let player = level.clamp(player, 16.0);
+                let ways = Ways::to(player, &level);
+                let seen = frame(player, PICTURE);
+                for index in 0..40 {
+                    let point = arrival_point(index, player, &level, &ways);
+                    let place = format!("{point} for {player} with seed {seed}");
+                    assert!(level.has_room(point, WIDEST_BODY), "{place}");
+                    assert!(!seen.contains(point), "{place}");
+                    assert!(ways.length(&level, point).is_some(), "{place}");
+                }
+            }
         }
     }
 }

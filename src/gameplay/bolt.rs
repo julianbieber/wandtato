@@ -4,14 +4,14 @@ use bevy::prelude::*;
 
 use super::{
     Phase, Step,
-    arena::is_inside,
+    arena::Level,
     camera::battlefield,
     combat::{Hit, Radius, touching},
     player::Player,
 };
 
 const SPEED: f32 = 220.0;
-const RADIUS: f32 = 7.0;
+pub const RADIUS: f32 = 7.0;
 
 pub struct BoltPlugin;
 
@@ -34,8 +34,8 @@ pub struct Bolt {
 }
 
 /// A complete bolt to spawn at `from`, flying straight through where `target` is now.
-/// It lasts until it hits the player, leaves the arena or the [`battlefield`], or the
-/// fight ends.
+/// It lasts until it hits the player or a wall, leaves the [`battlefield`], or the fight
+/// ends.
 pub fn bolt(damage: f32, from: Vec2, target: Vec2) -> impl Bundle {
     (
         DespawnOnExit(Phase::Fighting),
@@ -73,6 +73,7 @@ fn strike(
 }
 
 fn leave_battlefield(
+    level: Res<Level>,
     player: Single<&Transform, With<Player>>,
     bolts: Query<(Entity, &Transform), With<Bolt>>,
     mut commands: Commands,
@@ -80,7 +81,7 @@ fn leave_battlefield(
     let battlefield = battlefield(player.translation.truncate());
     for (entity, transform) in &bolts {
         let at = transform.translation.truncate();
-        if !is_inside(at, 0.0) || !battlefield.contains(at) {
+        if !level.has_room(at, 0.0) || !battlefield.contains(at) {
             commands.entity(entity).despawn();
         }
     }
@@ -91,7 +92,6 @@ mod tests {
     use super::*;
     use crate::gameplay::{
         Pause,
-        arena::clamp_to_arena,
         camera::PICTURE,
         combat::{CombatPlugin, Health},
         enemy::{Enemy, EnemyPlugin, enemy},
@@ -183,7 +183,7 @@ mod tests {
     fn a_bolt_is_gone_at_the_arena_edge() {
         for direction in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
             let mut app = playing((CombatPlugin, PlayerPlugin, BoltPlugin));
-            let from = clamp_to_arena(direction * 1e6, 30.0);
+            let from = Level::default().clamp(direction * 1e6, 30.0);
             put_player_at(&mut app, from - 200.0 * direction);
             app.world_mut().spawn(bolt(DAMAGE, from, 2.0 * from));
             run_frames(&mut app, 1);
@@ -228,6 +228,19 @@ mod tests {
             app.world_mut().resource_mut::<NextState<Phase>>().set(over);
             run_frames(&mut app, 1);
             assert_eq!(count::<Bolt>(&mut app), 0);
+        }
+    }
+
+    #[test]
+    fn a_wall_stops_a_bolt_and_an_opening_lets_it_through() {
+        for (y, is_stopped) in [(0.0, true), (250.0, false)] {
+            let mut app = playing((PlayerPlugin, BoltPlugin));
+            app.insert_resource(Level::with_a_wall_from_100_to_160_open_around_y_250());
+            let from = Vec2::new(220.0, y);
+            app.world_mut()
+                .spawn(bolt(DAMAGE, from, from - 200.0 * Vec2::X));
+            run_frames(&mut app, 7);
+            assert_eq!(count::<Bolt>(&mut app) == 0, is_stopped, "at {y}");
         }
     }
 }

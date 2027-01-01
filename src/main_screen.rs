@@ -32,7 +32,7 @@ const GROUND: &str = "embedded://wandtato/main_screen/ground.png";
 const GROUND_SHAPE: f32 = 16.0 / 9.0;
 const FLICKER: f32 = 0.22;
 
-const HELP: [(&str, &str); 6] = [
+const HELP: [(&str, &str); 7] = [
     (
         "The night",
         "You are alone in the dark with a lantern, and things come for its light. Some \
@@ -42,7 +42,13 @@ const HELP: [(&str, &str); 6] = [
     (
         "You",
         "Move with W A S D or the arrow keys. That is all your hands have to do: your \
-         [[wand|wands]] fire by themselves, at whatever is nearest to you.",
+         [[wand|wands]] fire by themselves, at the nearest thing they can hit.",
+    ),
+    (
+        "The rooms",
+        "You fight in a maze of rooms, another one each time. Rock stops you, them and \
+         everything that flies. They know the way to you: meet them in an opening, and \
+         beware of dead ends.",
     ),
     (
         "Cast order",
@@ -112,7 +118,7 @@ const GLOSSARY: [(&str, &str, &str); 9] = [
         "trigger",
         "Trigger",
         "A [[projectile]] that carries the next spell to its right and casts it where it hits \
-         an enemy. Trigger spark before Bomb: the bomb goes off where the spark strikes.",
+         an enemy or a wall. Trigger spark before Bomb: the bomb goes off where the spark strikes.",
     ),
     (
         "item",

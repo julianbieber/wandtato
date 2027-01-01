@@ -559,6 +559,7 @@ mod tests {
 
     use super::*;
     use crate::gameplay::{
+        arena::Level,
         bolt::bolt,
         combat::{CombatPlugin, Hit},
         enemy::{Enemy, EnemyPlugin, enemy_of_kind},
@@ -699,7 +700,13 @@ mod tests {
 
     fn cast(app: &mut App, spell: Spell, from: Vec2, direction: Vec2) -> Entity {
         let shots = next_cast(&[Some(spell)], 0).unwrap().shots;
-        release(shots, from, direction, &mut app.world_mut().commands());
+        release(
+            shots,
+            from,
+            direction,
+            &Level::default(),
+            &mut app.world_mut().commands(),
+        );
         app.world_mut().flush();
         only::<Projectile>(app)
     }
@@ -805,7 +812,13 @@ mod tests {
             .unwrap()
             .shots;
         enemy(&mut app, Kind::Brute, 0.0, FAR + 80.0 * Vec2::X);
-        release(shots, FAR, Vec2::X, &mut app.world_mut().commands());
+        release(
+            shots,
+            FAR,
+            Vec2::X,
+            &Level::default(),
+            &mut app.world_mut().commands(),
+        );
         app.world_mut().flush();
         let spark = only::<Projectile>(&mut app);
         assert!(facing(&app, spark).dot(Vec2::X) > 0.99);

@@ -123,7 +123,7 @@ mod tests {
     use super::*;
     use crate::{
         gameplay::{
-            arena::clamp_to_arena,
+            arena::Level,
             player::PlayerPlugin,
             testing::{playing, run_frames},
         },
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn the_camera_stops_at_the_bank_while_the_player_walks_on_to_it() {
         let mut app = filmed();
-        let corner = clamp_to_arena(Vec2::splat(1e6), 16.0);
+        let corner = Level::default().clamp(Vec2::splat(1e6), 16.0);
         put_player_at(&mut app, corner);
         run_frames(&mut app, 50);
         let camera = place::<Camera2d>(&mut app);

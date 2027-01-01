@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use super::{Grains, Matter, Throw};
 use crate::gameplay::{
-    arena::clamp_to_arena,
+    arena::Level,
     bolt::Bolt,
     combat::{Hit, Killed, Radius, touching},
     enemy::Enemy,
@@ -38,6 +38,7 @@ fn bleed(
     bolts: Query<(&Transform, &Radius), With<Bolt>>,
     shots: Shots,
     blasts: Blasts,
+    level: Res<Level>,
     mut grains: ResMut<Grains>,
 ) {
     let Ok((at, radius, is_player)) = bodies.get(hit.entity) else {
@@ -49,16 +50,19 @@ fn bleed(
         push_of_shot(&shots, &blasts, at, *radius)
     };
     let push = push.unwrap_or_default();
-    grains.throw(Throw {
-        matter: Matter::Blood,
-        count: (hit.damage * BLOOD_PER_DAMAGE).min(MOST_BLOOD_OF_A_HIT) as usize,
-        from: at.translation.truncate() + push * radius.0 * 0.6,
-        within: radius.0 * 0.4,
-        push: push * 330.0,
-        outward: 0.0,
-        scatter: 75.0,
-        rise: 95.0,
-    });
+    grains.throw(
+        &level,
+        Throw {
+            matter: Matter::Blood,
+            count: (hit.damage * BLOOD_PER_DAMAGE).min(MOST_BLOOD_OF_A_HIT) as usize,
+            from: at.translation.truncate() + push * radius.0 * 0.6,
+            within: radius.0 * 0.4,
+            push: push * 330.0,
+            outward: 0.0,
+            scatter: 75.0,
+            rise: 95.0,
+        },
+    );
 }
 
 fn burst(
@@ -66,27 +70,32 @@ fn burst(
     enemies: Query<(&Transform, &Radius), With<Enemy>>,
     shots: Shots,
     blasts: Blasts,
+    level: Res<Level>,
     mut grains: ResMut<Grains>,
 ) {
     let Ok((at, radius)) = enemies.get(killed.entity) else {
         return;
     };
     let push = push_of_shot(&shots, &blasts, at, *radius).unwrap_or_default();
-    grains.throw(Throw {
-        matter: Matter::Blood,
-        count: (radius.0 * radius.0 * BLOOD_PER_AREA) as usize,
-        from: at.translation.truncate(),
-        within: radius.0 * 0.8,
-        push: push * 210.0,
-        outward: 90.0,
-        scatter: 80.0,
-        rise: 130.0,
-    });
+    grains.throw(
+        &level,
+        Throw {
+            matter: Matter::Blood,
+            count: (radius.0 * radius.0 * BLOOD_PER_AREA) as usize,
+            from: at.translation.truncate(),
+            within: radius.0 * 0.8,
+            push: push * 210.0,
+            outward: 90.0,
+            scatter: 80.0,
+            rise: 130.0,
+        },
+    );
 }
 
 fn blow_up(
     added: On<Add<Explosion>>,
     explosions: Query<(&Transform, &Explosion)>,
+    level: Res<Level>,
     mut grains: ResMut<Grains>,
 ) {
     let Ok((at, explosion)) = explosions.get(added.entity) else {
@@ -99,42 +108,49 @@ fn blow_up(
         (Matter::Ash, ASH_PER_BLAST, 1.7, 40.0),
         (Matter::Ember, EMBERS_PER_BLAST, 3.4, 150.0),
     ] {
-        grains.throw(Throw {
-            matter,
-            count: (blast * per_blast) as usize,
-            from: at.translation.truncate(),
-            within: blast * 0.45,
-            push: Vec2::ZERO,
-            outward: blast * outward,
-            scatter: blast * 0.5,
-            rise,
-        });
+        grains.throw(
+            &level,
+            Throw {
+                matter,
+                count: (blast * per_blast) as usize,
+                from: at.translation.truncate(),
+                within: blast * 0.45,
+                push: Vec2::ZERO,
+                outward: blast * outward,
+                scatter: blast * 0.5,
+                rise,
+            },
+        );
     }
 }
 
 fn chip_edge(
     ended: On<Remove<(Projectile, Bolt)>>,
     shots: Query<&Transform>,
+    level: Res<Level>,
     mut grains: ResMut<Grains>,
 ) {
     let Ok(at) = shots.get(ended.entity) else {
         return;
     };
     let at = at.translation.truncate();
-    let edge = clamp_to_arena(at, 0.0);
+    let edge = level.clamp(at, 0.0);
     let Some(back) = (edge - at).try_normalize() else {
         return;
     };
-    grains.throw(Throw {
-        matter: Matter::Chip,
-        count: CHIPS_OF_A_SHOT,
-        from: edge,
-        within: 3.0,
-        push: back * 210.0,
-        outward: 0.0,
-        scatter: 110.0,
-        rise: 110.0,
-    });
+    grains.throw(
+        &level,
+        Throw {
+            matter: Matter::Chip,
+            count: CHIPS_OF_A_SHOT,
+            from: edge,
+            within: 3.0,
+            push: back * 210.0,
+            outward: 0.0,
+            scatter: 110.0,
+            rise: 110.0,
+        },
+    );
 }
 
 fn push_of_shot(shots: &Shots, blasts: &Blasts, body: &Transform, radius: Radius) -> Option<Vec2> {

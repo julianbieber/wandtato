@@ -17,6 +17,7 @@ mod items;
 mod light;
 mod looks;
 mod matter;
+mod maze;
 mod menus;
 mod player;
 mod projectile;
@@ -26,6 +27,7 @@ mod spell;
 mod wand;
 mod wand_readout;
 mod waves;
+mod ways;
 mod workshop;
 
 use std::time::Duration;
@@ -108,6 +110,7 @@ fn add_rules(app: &mut App) {
     add_run_flow(app);
     limit_frame_length(app);
     app.add_plugins((
+        arena::raise_walls,
         bag::BagPlugin,
         bolt::BoltPlugin,
         combat::CombatPlugin,
@@ -124,6 +127,7 @@ fn add_rules(app: &mut App) {
 fn add_run_flow(app: &mut App) {
     app.add_sub_state::<Phase>()
         .add_sub_state::<Pause>()
+        .init_resource::<arena::Level>()
         .configure_sets(
             Update,
             (Step::Move, Step::Fire, Step::Collide)
@@ -161,7 +165,10 @@ fn pause_or_leave(
 
 #[cfg(test)]
 mod testing {
-    use bevy::{app::Plugins, state::app::StatesPlugin, time::TimeUpdateStrategy};
+    use bevy::{
+        app::Plugins, ecs::schedule::SingleThreadedExecutor, state::app::StatesPlugin,
+        time::TimeUpdateStrategy,
+    };
 
     use super::*;
 
@@ -177,6 +184,9 @@ mod testing {
             .insert_state(Screen::Gameplay);
         add_run_flow(&mut app);
         app.add_plugins(plugins);
+        for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        }
         app.update();
         app
     }
@@ -263,6 +273,7 @@ mod tests {
                 cast.shots,
                 Vec2::ZERO,
                 Vec2::X,
+                &arena::Level::default(),
                 &mut app.world_mut().commands(),
             );
             run_frames(&mut app, 12);

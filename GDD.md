@@ -61,7 +61,7 @@ is green. Gold is a coin with a skull that glints in the dark.
 
 Everything that is hit or blown up comes loose as matter: small square grains of blood,
 earth, stone chips and embers, after Noita's falling sand, but thrown around instead of
-falling, since the game is seen from above. Grains fly, slide, bounce off the edge and
+falling, since the game is seen from above. Grains fly, slide, bounce off the rock and
 heap up where they stop. They lie in the dark like the ground until the wave ends, so the
 ground shows where the fighting was. Embers glow until they are ash. Matter changes no
 rule and must not hide bodies, shots, gold or numbers.
@@ -73,9 +73,22 @@ None to begin with.
 ## Levels/Progression
 
 One level, about three screens wide and three high, with a bank of earth around it. The
-picture follows the player and stops at the bank. Ten waves of 30 seconds, more and
-tougher enemies each wave. They arrive just out of sight, on every side where the level
-goes on, and those the player leaves far behind arrive again, so running away does not
+picture follows the player and stops at the bank.
+
+The level is a maze of rooms with raised rock between them, another one in every run.
+Rooms differ in size and shape, some are corridors, and in some stands a pillar. Every
+room can be reached. Some are dead ends, and a few loops let the player escape a chase.
+Every opening is wide enough for the largest enemy.
+
+Rock stops everybody and everything that flies: a Spark is spent on it, a Bomb and what a
+Trigger spark carries go off at it, and Bounce ricochets off it. A blast does not reach
+behind it. Wands aim only at enemies they can hit, and spitters spit only at a player they
+can see. So an opening is a place to fight at.
+
+Ten waves of 30 seconds, more and tougher enemies each wave. A wave is survived, not
+escaped: there is no exit to find. Enemies arrive just out of sight, on every side from
+which a way not much longer than the straight line leads to the player, and come through
+the openings. Those the player leaves far behind arrive again, so running away does not
 thin them out.
 
 ## Win/Lose Conditions
