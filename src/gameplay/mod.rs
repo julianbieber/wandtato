@@ -25,6 +25,7 @@ mod projectile;
 mod shop;
 mod sigil;
 mod spell;
+mod tally;
 mod wand;
 mod wand_readout;
 mod waves;
@@ -60,6 +61,7 @@ impl Plugin for GameplayPlugin {
             hud::HudPlugin,
             menus::MenusPlugin,
             sigil::SigilPlugin,
+            tally::TallyPlugin,
             wand_readout::WandReadoutPlugin,
             workshop::WorkshopPlugin,
         ))
