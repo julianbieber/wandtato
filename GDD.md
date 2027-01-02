@@ -27,8 +27,8 @@ rather than finished weapons.
 | --- | --- | --- |
 | Spark | projectile | fast, cheap, low damage |
 | Bomb | projectile | slow, explodes on hit |
-| Oil flask | projectile | drips oil on its way and bursts into a puddle of it, hurts little by itself |
-| Water flask | projectile | bursts into a puddle of water, which puts out fire and slows enemies, hurts little by itself |
+| Oil flask | projectile | drips oil on its way and bursts into a puddle of it, hurts less than a Spark by itself |
+| Water flask | projectile | bursts into a puddle of water, which puts out fire and slows enemies, hurts less than a Spark by itself |
 | Frost shard | projectile | freezes the water it meets to ice, which holds enemies and lets them slide, a weak shot on dry ground |
 | Lightning | projectile | fast, hurts every enemy that stands in the puddle it meets, and only what it hits on dry ground |
 | Gust | projectile | blows matter and light enemies away from the player, hurts nobody |

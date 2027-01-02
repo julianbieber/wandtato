@@ -118,8 +118,8 @@ const GLOSSARY: [(&str, &str, &str); 9] = [
         "projectile",
         "Projectile",
         "A spell that flies at the enemy. Spark is fast and weak. Bomb is slow, and its \
-         explosion hurts every enemy around the hit. Oil flask hardly hurts, but what it \
-         spills burns. Water flask hardly hurts either: its puddle puts out fire and slows who \
+         explosion hurts every enemy around the hit. Oil flask hurts less, but what it \
+         spills burns. Water flask hurts less too: its puddle puts out fire and slows who \
          follows you. Frost shard is weak, but freezes the puddles it flies into. Lightning is \
          fast and hurts one enemy, or all that stand in the puddle it meets. Gust hurts nobody: \
          it blows the ground around you free and throws all but the heaviest enemies back.",

@@ -105,11 +105,11 @@ impl Spell {
         match self {
             Self::Spark => 5,
             Self::Bomb => 12,
-            Self::OilFlask => 10,
-            Self::WaterFlask => 8,
-            Self::FrostShard => 8,
-            Self::Lightning => 10,
-            Self::Gust => 8,
+            Self::OilFlask => 8,
+            Self::WaterFlask => 6,
+            Self::FrostShard => 6,
+            Self::Lightning => 8,
+            Self::Gust => 5,
             Self::DoubleCast => 10,
             Self::TripleCast => 15,
             Self::DamageUp => 8,
@@ -133,11 +133,11 @@ impl Spell {
         match self {
             Self::Spark => 5.0,
             Self::Bomb => 10.0,
-            Self::OilFlask => 7.0,
-            Self::WaterFlask => 6.0,
-            Self::FrostShard => 5.0,
-            Self::Lightning => 7.0,
-            Self::Gust => 6.0,
+            Self::OilFlask => 5.0,
+            Self::WaterFlask => 4.0,
+            Self::FrostShard => 4.0,
+            Self::Lightning => 5.0,
+            Self::Gust => 3.0,
             Self::DoubleCast => 2.0,
             Self::TripleCast => 3.0,
             Self::DamageUp => 4.0,
@@ -228,7 +228,7 @@ const BOMB: Shot = Shot {
 
 const OIL_FLASK: Shot = Shot {
     speed: 400.0,
-    damage: 2.0,
+    damage: 8.0,
     radius: 6.0,
     blast: 0.0,
     pierces: 0,
@@ -247,7 +247,7 @@ const OIL_FLASK: Shot = Shot {
 
 const WATER_FLASK: Shot = Shot {
     speed: 400.0,
-    damage: 2.0,
+    damage: 6.0,
     radius: 6.0,
     blast: 0.0,
     pierces: 0,
@@ -266,7 +266,7 @@ const WATER_FLASK: Shot = Shot {
 
 const FROST_SHARD: Shot = Shot {
     speed: 350.0,
-    damage: 5.0,
+    damage: 6.0,
     radius: 4.0,
     blast: 0.0,
     pierces: 0,
@@ -516,9 +516,9 @@ mod tests {
             [
                 Some(10.0),
                 Some(25.0),
-                Some(2.0),
-                Some(2.0),
-                Some(5.0),
+                Some(8.0),
+                Some(6.0),
+                Some(6.0),
                 Some(8.0),
                 Some(0.0),
                 None,

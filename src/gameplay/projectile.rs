@@ -807,11 +807,11 @@ mod tests {
     #[test]
     fn a_flask_bursts_once_for_every_hit_and_a_carried_one_where_its_spark_hits() {
         for (spells, bursts, damage) in [
-            (&[Spell::OilFlask][..], 1, 2.0),
-            (&[Spell::TriggerSpark, Spell::OilFlask], 1, 12.0),
-            (&[Spell::WaterFlask], 1, 2.0),
-            (&[Spell::TriggerSpark, Spell::WaterFlask], 1, 12.0),
-            (&[Spell::Pierce, Spell::OilFlask], 2, 2.0),
+            (&[Spell::OilFlask][..], 1, 8.0),
+            (&[Spell::TriggerSpark, Spell::OilFlask], 1, 18.0),
+            (&[Spell::WaterFlask], 1, 6.0),
+            (&[Spell::TriggerSpark, Spell::WaterFlask], 1, 16.0),
+            (&[Spell::Pierce, Spell::OilFlask], 2, 8.0),
         ] {
             let mut app = playing((CombatPlugin, ProjectilePlugin));
             app.init_resource::<Splashes>().add_observer(
