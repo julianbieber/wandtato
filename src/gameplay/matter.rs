@@ -1,8 +1,10 @@
 //! Loose matter: small grains that are thrown about, slide, come to rest and pile up on
-//! the ground until the fight ends. Changes nothing about how a fight goes.
+//! the ground until the fight ends or something stirs them again. Changes nothing about how
+//! a fight goes.
 
 mod drawing;
 mod lying;
+mod stirring;
 mod throwing;
 
 use std::f32::consts::TAU;
@@ -12,7 +14,7 @@ use bevy::prelude::*;
 use super::{Phase, Step, arena::Level};
 use lying::Lying;
 
-const MOST_IN_THE_AIR: usize = 6000;
+const MOST_IN_THE_AIR: usize = 10_000;
 const MOST_AT_REST: usize = 40_000;
 
 const GRAVITY: f32 = 520.0;
@@ -22,19 +24,23 @@ const KEPT_ON_BOUNCE: f32 = 0.55;
 const SLOWEST: f32 = 6.0;
 const COOLING_TIME: f32 = 4.0;
 const COOLEST_THROWN: f32 = 0.35;
+const MOST_CHECKED_FOR_SLIDING: usize = 1500;
+const MOST_SLIDING_AROUND_A_CELL: usize = 9;
+const SLIDING_SPEED: f32 = 30.0;
 
 const CLOD_SIZE: f32 = 4.0;
 const LOOSENESS: f32 = 0.13;
 
 /// Throws matter where bodies are hit and killed, shots explode and shots end at a
-/// wall. Needs a renderer and [`LightPlugin`].
+/// wall, and stirs what lies where shots explode, bodies walk and shots fly low. Needs a
+/// renderer and [`LightPlugin`].
 ///
 /// [`LightPlugin`]: super::light::LightPlugin
 pub struct MatterPlugin;
 
 impl Plugin for MatterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((move_grains, throwing::listen, drawing::draw));
+        app.add_plugins((move_grains, throwing::listen, stirring::stir, drawing::draw));
     }
 }
 
@@ -205,10 +211,9 @@ struct Grains {
 impl Grains {
     fn throw(&mut self, level: &Level, throw: Throw) {
         let Throw { matter, from, .. } = throw;
-        let room = MOST_IN_THE_AIR.saturating_sub(self.flying.len());
         let Traits { weight, clod, .. } = matter.traits();
         let ease = weight.sqrt().recip();
-        let mut left = throw.count.min(room);
+        let mut left = throw.count.min(self.room());
         while left > 0 {
             let off = self.dice.in_circle();
             let at = from + off * throw.within;
@@ -268,6 +273,57 @@ impl Grains {
         while lying.count() > MOST_AT_REST {
             lying.remove_oldest();
         }
+        self.slide_apart(level);
+    }
+
+    fn slide_apart(&mut self, level: &Level) {
+        for _ in 0..self.lying.disturbed().min(MOST_CHECKED_FOR_SLIDING) {
+            if self.room() < MOST_SLIDING_AROUND_A_CELL {
+                return;
+            }
+            let Some(disturbed) = self.lying.next_disturbed() else {
+                return;
+            };
+            for (cell, _) in lying::cells_within(lying::centre_of(disturbed), 1.5 * lying::CELL) {
+                if let Some(to) = self.lying.slide_from(cell, level) {
+                    let down = (to - cell).as_vec2().normalize();
+                    self.lift(cell, lying::centre_of(to), |_, _| {
+                        (down * SLIDING_SPEED, 0.0)
+                    });
+                }
+            }
+        }
+    }
+
+    fn room(&self) -> usize {
+        MOST_IN_THE_AIR.saturating_sub(self.flying.len())
+    }
+
+    fn lift(&mut self, cell: IVec2, at: Vec2, push: impl FnOnce(Matter, &mut Dice) -> (Vec2, f32)) {
+        if self.room() == 0 {
+            return;
+        }
+        let Some(grain) = self.lying.lift(cell) else {
+            return;
+        };
+        let (velocity, rise) = push(grain.matter, &mut self.dice);
+        let heat = match grain.matter {
+            Matter::Ember => self.stop_glowing(cell),
+            _ => 0.0,
+        };
+        self.flying.push(Flying {
+            grain,
+            at,
+            velocity,
+            height: 0.0,
+            rise,
+            heat,
+        });
+    }
+
+    fn stop_glowing(&mut self, cell: IVec2) -> f32 {
+        let ember = self.glowing.iter().position(|ember| ember.cell == cell);
+        ember.map_or(0.0, |index| self.glowing.swap_remove(index).heat)
     }
 
     fn clear(&mut self) {
@@ -480,6 +536,25 @@ mod tests {
                 assert!(thrown.iter().any(|it| it.velocity.dot(side) > 100.0));
             }
         }
+    }
+
+    #[test]
+    fn a_bomb_blows_away_what_lies_there() {
+        let mut app = fight();
+        let beside = AT + 40.0 * Vec2::Y;
+        let grain = Grain {
+            matter: Matter::Blood,
+            shade: 0,
+        };
+        let mut all = app.world_mut().resource_mut::<Grains>();
+        all.lying
+            .rest(grain, beside, Vec2::X, &Level::default())
+            .unwrap();
+        enemy_at(&mut app, Kind::Grunt, 100.0, AT);
+        shoot(&mut app, Spell::Bomb, AT - 15.0 * Vec2::X, Vec2::X);
+        let cell = lying::cell_at(beside);
+        assert_eq!(grains(&app).lying.column(cell).height(), 0);
+        assert!(!flying(&app, Matter::Blood).is_empty());
     }
 
     #[test]

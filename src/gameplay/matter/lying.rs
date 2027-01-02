@@ -15,7 +15,9 @@ pub const CHUNK: i32 = 64;
 
 const HIGHEST: usize = 7;
 const MOST_CHANGES: usize = 20_000;
+const STEEPER_ONCE_PACKED: usize = 2;
 const MOST_ROLLS: usize = 96;
+const MOST_LEFT: usize = 20_000;
 const WIDEST_HEAP: i32 = 40;
 const AROUND: [IVec2; 8] = [
     IVec2::new(1, 0),
@@ -32,6 +34,8 @@ const AROUND: [IVec2; 8] = [
 pub struct Lying {
     chunks: HashMap<IVec2, Box<[Column]>>,
     oldest_first: VecDeque<IVec2>,
+    count: usize,
+    disturbed: VecDeque<IVec2>,
     changed: Changes,
 }
 
@@ -61,6 +65,7 @@ impl Changes {
 #[derive(Clone, Copy, Default)]
 pub struct Column {
     grains: [Option<Grain>; HIGHEST],
+    left: u16,
 }
 
 impl Column {
@@ -75,12 +80,18 @@ impl Column {
 
 impl Lying {
     pub fn count(&self) -> usize {
-        self.oldest_first.len()
+        self.count
     }
 
     #[cfg(test)]
     pub fn cells(&self) -> impl Iterator<Item = IVec2> {
-        self.oldest_first.iter().copied()
+        self.chunks.iter().flat_map(|(chunk, columns)| {
+            columns.iter().enumerate().flat_map(move |(index, column)| {
+                let index = index as i32;
+                let cell = chunk * CHUNK + IVec2::new(index % CHUNK, index / CHUNK);
+                std::iter::repeat_n(cell, column.height())
+            })
+        })
     }
 
     pub fn column(&self, cell: IVec2) -> Column {
@@ -155,17 +166,85 @@ impl Lying {
     }
 
     pub fn remove_oldest(&mut self) {
-        if let Some(cell) = self.oldest_first.pop_front() {
-            let grains = &mut self.column_mut(cell).grains;
-            grains[0] = None;
-            grains.rotate_left(1);
+        while let Some(cell) = self.oldest_first.pop_front() {
+            let column = self.column_mut(cell);
+            if column.left > 0 {
+                column.left -= 1;
+                continue;
+            }
+            column.grains[0] = None;
+            column.grains.rotate_left(1);
+            self.count -= 1;
+            self.disturbed.push_back(cell);
+            return;
         }
+    }
+
+    /// Takes away the grain that is seen in `cell`. What lies around it may slide after it:
+    /// ask [`Lying::next_disturbed`].
+    pub fn lift(&mut self, cell: IVec2) -> Option<Grain> {
+        let top = self.column(cell).height().checked_sub(1)?;
+        let column = self.column_mut(cell);
+        let grain = column.grains[top].take();
+        column.left += 1;
+        self.count -= 1;
+        self.disturbed.push_back(cell);
+        if self.oldest_first.len() > self.count + MOST_LEFT {
+            self.forget_left();
+        }
+        grain
+    }
+
+    fn forget_left(&mut self) {
+        let Self {
+            chunks,
+            oldest_first,
+            ..
+        } = self;
+        oldest_first.retain(|cell| {
+            let (chunk, index) = place(*cell);
+            let Some(columns) = chunks.get_mut(&chunk) else {
+                return false;
+            };
+            let left = &mut columns[index].left;
+            let is_there = *left == 0;
+            *left = left.saturating_sub(1);
+            is_there
+        });
+    }
+
+    /// How many times [`Lying::next_disturbed`] has an answer.
+    pub fn disturbed(&self) -> usize {
+        self.disturbed.len()
+    }
+
+    /// A cell that has lost a grain since it was last returned here.
+    pub fn next_disturbed(&mut self) -> Option<IVec2> {
+        self.disturbed.pop_front()
+    }
+
+    /// Where the top of `cell` slides to, if it is too steep to hold. What lies already holds
+    /// steeper than what is laid down by [`Lying::rest`].
+    pub fn slide_from(&self, cell: IVec2, level: &Level) -> Option<IVec2> {
+        let column = self.column(cell);
+        let steepest = column.top()?.matter.traits().steepest;
+        let holds = steepest + STEEPER_ONCE_PACKED;
+        let most_below = column.height().checked_sub(holds + 1)?;
+        AROUND
+            .into_iter()
+            .map(|step| cell + step)
+            .map(|to| (self.column(to).height(), to))
+            .filter(|(height, to)| *height <= most_below && is_inside(*to, level))
+            .min_by_key(|(height, _)| *height)
+            .map(|(_, to)| to)
     }
 
     pub fn clear(&mut self) {
         self.chunks.clear();
         self.changed = Changes::Everywhere;
         self.oldest_first.clear();
+        self.count = 0;
+        self.disturbed.clear();
     }
 
     fn put(&mut self, grain: Grain, cell: IVec2) {
@@ -177,6 +256,7 @@ impl Lying {
         if let Some(free) = free {
             *free = Some(grain);
             self.oldest_first.push_back(cell);
+            self.count += 1;
         }
     }
 
@@ -197,6 +277,16 @@ pub fn cell_at(at: Vec2) -> IVec2 {
 
 pub fn centre_of(cell: IVec2) -> Vec2 {
     (cell.as_vec2() + 0.5) * CELL
+}
+
+/// The cells whose centres are less than `reach` from `centre`, and where they are from it.
+pub fn cells_within(centre: Vec2, reach: f32) -> impl Iterator<Item = (IVec2, Vec2)> {
+    let first = cell_at(centre - reach);
+    let last = cell_at(centre + reach);
+    (first.y..=last.y)
+        .flat_map(move |y| (first.x..=last.x).map(move |x| IVec2::new(x, y)))
+        .map(move |cell| (cell, centre_of(cell) - centre))
+        .filter(move |(_, off)| off.length_squared() < reach * reach)
 }
 
 fn is_inside(cell: IVec2, level: &Level) -> bool {
