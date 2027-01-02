@@ -21,6 +21,8 @@ const UNEVEN: f32 = 0.25;
 
 const BURN_PAUSE: Duration = Duration::from_millis(400);
 const BURN_DAMAGE: f32 = 6.0;
+const HOT_BURN_DAMAGE: f32 = 10.0;
+const HOT: f32 = 1.0;
 const LEAST_FLAMES: usize = 4;
 
 pub fn burn(app: &mut App) {
@@ -43,20 +45,24 @@ fn hurt(
         {
             continue;
         }
-        if is_any_burning && grains.flames_within(at.translation.truncate(), radius.0) {
+        let at = at.translation.truncate();
+        if is_any_burning && grains.flames_within(at, radius.0) {
+            let damage = if grains.hottest_within(at, radius.0) > HOT {
+                HOT_BURN_DAMAGE
+            } else {
+                BURN_DAMAGE
+            };
             commands
                 .entity(entity)
                 .try_insert(BurnPause(Timer::new(BURN_PAUSE, TimerMode::Once)));
-            commands.trigger(Hit {
-                entity,
-                damage: BURN_DAMAGE,
-            });
+            commands.trigger(Hit { entity, damage });
         }
     }
 }
 
 impl Grains {
-    /// Where grains burn in the open, and how much of each is left, up to one.
+    /// Where grains burn in the open, and how hot each still is: up to one, but for oil,
+    /// which starts hotter.
     pub fn burning(&self) -> impl Iterator<Item = (Vec2, f32)> {
         self.glowing
             .iter()
@@ -73,6 +79,13 @@ impl Grains {
             .filter(|(cell, _)| self.lying.column(*cell).is_aflame())
             .take(LEAST_FLAMES);
         flames.count() == LEAST_FLAMES
+    }
+
+    fn hottest_within(&self, at: Vec2, reach: f32) -> f32 {
+        self.burning()
+            .filter(|(flame, _)| flame.distance_squared(at) <= reach * reach)
+            .map(|(_, heat)| heat)
+            .fold(0.0, f32::max)
     }
 
     pub(super) fn spread_fire(&mut self, seconds: f32) {
@@ -322,8 +335,8 @@ mod tests {
     }
 
     #[test]
-    fn embers_set_slime_and_grass_alight_and_the_fire_leaves_only_ash() {
-        for fuel in [Matter::Slime, Matter::Grass] {
+    fn embers_set_all_fuel_alight_and_the_fire_leaves_only_ash() {
+        for fuel in [Matter::Slime, Matter::Grass, Matter::Oil] {
             let (_, grains) = after_burning(fuel, 1.5);
             assert!(grains.is_any_burning());
             assert!(amount(&grains, fuel) > 0);
@@ -339,6 +352,36 @@ mod tests {
     }
 
     #[test]
+    fn oil_burns_longer_than_slime_and_hurts_more_at_first() {
+        let burning_after = |fuel, seconds: f32| {
+            let mut grains = Grains::default();
+            lay(&mut grains, fuel, Vec2::ZERO, Vec2::splat(20.0));
+            for (cell, _) in cells_within(Vec2::splat(10.0), 20.0) {
+                grains.ignite(cell);
+            }
+            for _ in 0..(seconds * 60.0) as usize {
+                grains.pass(1.0 / 60.0, &Level::default());
+            }
+            grains.burning().count()
+        };
+        assert_eq!(burning_after(Matter::Slime, 3.1), 0);
+        assert_eq!(burning_after(Matter::Oil, 4.4), 100);
+
+        let first_burn = |heat| {
+            let mut app = fight();
+            let player = player(&mut app);
+            put(&mut app, player, Vec2::ZERO);
+            lay_around(&mut app, Matter::Fire, Vec2::ZERO, 30.0);
+            let mut grains = app.world_mut().resource_mut::<Grains>();
+            grains.glowing.iter_mut().for_each(|it| it.heat = heat);
+            run_frames(&mut app, 1);
+            lost(&app, player)
+        };
+        assert_eq!(first_burn(1.0), BURN_DAMAGE);
+        assert_eq!(first_burn(2.0), HOT_BURN_DAMAGE);
+    }
+
+    #[test]
     fn nothing_else_burns_and_nothing_burns_by_itself() {
         for matter in [Matter::Blood, Matter::Earth, Matter::Chip, Matter::Ash] {
             let (_, grains) = after_burning(matter, 2.0);
@@ -347,6 +390,7 @@ mod tests {
         let mut grains = Grains::default();
         lay(&mut grains, Matter::Slime, Vec2::ZERO, Vec2::splat(40.0));
         lay(&mut grains, Matter::Grass, -Vec2::splat(40.0), Vec2::ZERO);
+        lay(&mut grains, Matter::Oil, Vec2::ZERO, Vec2::new(40.0, -40.0));
         for _ in 0..600 {
             grains.pass(1.0 / 60.0, &Level::default());
         }

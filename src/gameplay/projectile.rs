@@ -9,7 +9,7 @@ use super::{
     arena::Level,
     camera::battlefield,
     combat::{Hit, Radius, first_within, touching},
-    enemy::{Enemy, WalkedFrom},
+    enemy::{Enemy, Kind, Thrown, WalkedFrom},
     light::Light,
     player::Player,
     spell::Shot,
@@ -20,6 +20,9 @@ const DEPTH_OF_IMPACT: f32 = 0.99;
 const TURN_PER_SECOND: f32 = 5.0;
 const EXPLOSION_TIME: Duration = Duration::from_millis(200);
 const COLOR: Color = Color::srgb(1.0, 0.9, 0.4);
+const COLOR_OF_OIL: Color = Color::srgb(0.9, 0.5, 0.15);
+const COLOR_OF_WIND: Color = Color::srgb(0.35, 0.42, 0.5);
+const BLOWN_AT: f32 = 620.0;
 const REACH: f32 = 90.0;
 const REACH_PER_RADIUS: f32 = 10.0;
 const EXPLOSION_GLOW: LinearRgba = LinearRgba::rgb(7.0, 2.4, 0.4);
@@ -29,7 +32,7 @@ pub struct ProjectilePlugin;
 
 impl Plugin for ProjectilePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.add_observer(blow_back).add_systems(
             Update,
             (
                 (fly, burn_out).in_set(Step::Move),
@@ -64,7 +67,23 @@ impl Projectile {
         self.shot.blast > 0.0
     }
 
+    pub fn shot(&self) -> &Shot {
+        &self.shot
+    }
+
+    /// Where it was before it flew in this frame, or `None` if it has not flown yet.
+    pub fn flown_from(&self) -> Option<Vec2> {
+        self.flown_from
+    }
+
     fn carry_on(&mut self, impact: &Impact) -> Course {
+        if let Some(enemy) = impact.enemy
+            && self.shot.gust > 0.0
+            && impact.is_light
+        {
+            self.done_with.push(enemy);
+            return Course::Through;
+        }
         if let Some(enemy) = impact.enemy
             && self.shot.pierces > 0
         {
@@ -111,18 +130,39 @@ impl Explosion {
     }
 }
 
+/// Triggered wherever a shot full of oil hits something.
+#[derive(Event)]
+pub struct Splash {
+    pub at: Vec2,
+    /// Where the shot was flying, as a unit vector.
+    pub heading: Vec2,
+    /// How far from `at` the oil gets.
+    pub reach: f32,
+}
+
 /// A complete projectile to spawn at `position`, lasting until it is spent on an enemy
 /// or a wall, leaves the [`battlefield`], or the fight ends.
 pub fn projectile(projectile: Projectile, position: Vec2) -> impl Bundle {
     let radius = projectile.shot.radius;
+    let color = color_of(&projectile.shot);
     (
         DespawnOnExit(Phase::Fighting),
         projectile,
         Radius(radius),
-        Sprite::from_color(COLOR, Vec2::splat(2.0 * radius)),
-        Light::steady(COLOR, REACH + REACH_PER_RADIUS * radius),
+        Sprite::from_color(color, Vec2::splat(2.0 * radius)),
+        Light::steady(color, REACH + REACH_PER_RADIUS * radius),
         Transform::from_translation(position.extend(1.0)),
     )
+}
+
+fn color_of(shot: &Shot) -> Color {
+    if shot.gust > 0.0 {
+        COLOR_OF_WIND
+    } else if shot.puddle > 0.0 {
+        COLOR_OF_OIL
+    } else {
+        COLOR
+    }
 }
 
 /// Sends `shots` off side by side, centred on `from`, closer together where a wall is
@@ -175,6 +215,33 @@ fn fly(
     }
 }
 
+fn blow_back(
+    added: On<Add<Projectile>>,
+    projectiles: Query<(&Transform, &Projectile)>,
+    enemies: Enemies,
+    level: Res<Level>,
+    mut commands: Commands,
+) {
+    let Ok((at, projectile)) = projectiles.get(added.entity) else {
+        return;
+    };
+    let reach = projectile.shot.gust;
+    if reach <= 0.0 {
+        return;
+    }
+    let from = at.translation.truncate();
+    for (enemy, enemy_at, radius, _, kind) in &enemies {
+        let to = enemy_at.translation.truncate();
+        if kind.is_light()
+            && touching(at, Radius(reach), enemy_at, *radius)
+            && level.has_free_line(from, to, 0.0)
+        {
+            let away = (to - from).normalize_or(projectile.velocity.normalize_or(Vec2::X));
+            commands.entity(enemy).try_insert(Thrown(away * BLOWN_AT));
+        }
+    }
+}
+
 fn burn_out(
     time: Res<Time>,
     mut explosions: Query<(Entity, &mut Explosion, &mut Light)>,
@@ -196,12 +263,14 @@ type Enemies<'w, 's> = Query<
         &'static Transform,
         &'static Radius,
         &'static WalkedFrom,
+        &'static Kind,
     ),
     (With<Enemy>, Without<Projectile>),
 >;
 
 struct Impact {
     enemy: Option<Entity>,
+    is_light: bool,
     at: Vec2,
     normal: Vec2,
 }
@@ -244,7 +313,7 @@ fn first_impact(
     enemies
         .iter()
         .filter(|(enemy, ..)| !projectile.done_with.contains(enemy))
-        .filter_map(|(enemy, enemy_at, enemy_radius, walked_from)| {
+        .filter_map(|(enemy, enemy_at, enemy_radius, walked_from, kind)| {
             let enemy_at = enemy_at.translation.truncate();
             let to = now - enemy_at;
             let from = projectile
@@ -254,6 +323,7 @@ fn first_impact(
             let offset = from.lerp(to, part);
             let impact = Impact {
                 enemy: Some(enemy),
+                is_light: kind.is_light(),
                 at: enemy_at + offset * DEPTH_OF_IMPACT,
                 normal: offset.normalize_or(-projectile.velocity.normalize_or_zero()),
             };
@@ -274,14 +344,26 @@ fn land(
     if projectile.explodes() {
         commands.spawn(explosion(blast, impact.at));
         let centre = Transform::from_translation(impact.at.extend(0.0));
-        for (entity, enemy_at, enemy_radius, _) in enemies {
+        for (entity, enemy_at, enemy_radius, ..) in enemies {
             let is_open = level.has_free_line(impact.at, enemy_at.translation.truncate(), 0.0);
             if is_open && touching(&centre, Radius(blast), enemy_at, *enemy_radius) {
                 commands.trigger(Hit { entity, damage });
             }
         }
+    } else if projectile.shot.gust > 0.0 {
+        if let Some(enemy) = impact.enemy.filter(|_| impact.is_light) {
+            let along = projectile.velocity.normalize_or(Vec2::X);
+            commands.entity(enemy).try_insert(Thrown(along * BLOWN_AT));
+        }
     } else if let Some(entity) = impact.enemy {
         commands.trigger(Hit { entity, damage });
+    }
+    if projectile.shot.puddle > 0.0 {
+        commands.trigger(Splash {
+            at: impact.at,
+            heading: projectile.velocity.normalize_or(Vec2::X),
+            reach: projectile.shot.puddle,
+        });
     }
 
     let direction = match impact.enemy {
@@ -289,17 +371,17 @@ fn land(
         None => projectile.velocity.reflect(impact.normal),
     }
     .normalize_or(Vec2::X);
-    let (explosive, flying): (Vec<Shot>, Vec<Shot>) = projectile
+    let (bursting, flying): (Vec<Shot>, Vec<Shot>) = projectile
         .shot
         .on_hit
         .iter()
         .cloned()
-        .partition(|shot| shot.blast > 0.0);
+        .partition(|shot| shot.blast > 0.0 || shot.puddle > 0.0);
     release(flying, impact.at, direction, level, commands);
-    for shot in explosive {
-        let mut bomb = Projectile::new(shot, direction);
-        if land(&mut bomb, impact, enemies, level, commands) != Course::Spent {
-            commands.spawn(self::projectile(bomb, impact.at));
+    for shot in bursting {
+        let mut burst = Projectile::new(shot, direction);
+        if land(&mut burst, impact, enemies, level, commands) != Course::Spent {
+            commands.spawn(self::projectile(burst, impact.at));
         }
     }
     projectile.carry_on(impact)
@@ -319,6 +401,7 @@ fn meet_walls(
         }
         let impact = Impact {
             enemy: None,
+            is_light: false,
             at: inside,
             normal: (inside - position).normalize_or_zero(),
         };
@@ -371,9 +454,10 @@ mod tests {
     use super::*;
     use crate::gameplay::{
         combat::{CombatPlugin, Health},
-        enemy::{EnemyPlugin, enemy},
+        enemy::{EnemyPlugin, enemy, enemy_of_kind},
         obstacle::{self, Obstacle},
         player::PlayerPlugin,
+        spell::{Spell, next_cast},
         testing::{count, playing, run_frames},
     };
 
@@ -390,6 +474,9 @@ mod tests {
         pierces: 0,
         bounces: 0,
         homing: false,
+        puddle: 0.0,
+        gust: 0.0,
+        leaves_embers: false,
         on_hit: Vec::new(),
     };
 
@@ -613,6 +700,109 @@ mod tests {
         assert_eq!(count::<Projectile>(&mut app), 1);
         run_frames(&mut app, 1);
         assert_eq!(count::<Projectile>(&mut app), 0);
+    }
+
+    fn place(app: &App, entity: Entity) -> Vec2 {
+        let at = app.world().get::<Transform>(entity).unwrap();
+        at.translation.truncate()
+    }
+
+    fn is_unhurt(app: &App, entity: Entity) -> bool {
+        let health = app.world().get::<Health>(entity).unwrap();
+        health.current == health.max
+    }
+
+    fn cast(app: &mut App, spells: &[Spell], direction: Vec2) {
+        let slots: Vec<_> = spells.iter().copied().map(Some).collect();
+        let shots = next_cast(&slots, 0).unwrap().shots;
+        let level = Level::default();
+        let mut commands = app.world_mut().commands();
+        release(shots, Vec2::ZERO, direction, &level, &mut commands);
+    }
+
+    fn of_kind(app: &mut App, kind: Kind, at: Vec2) -> Entity {
+        app.world_mut()
+            .spawn(enemy_of_kind(kind, STILL, 100.0, at))
+            .id()
+    }
+
+    #[test]
+    fn a_gust_throws_light_enemies_away_on_all_sides_and_hurts_nobody() {
+        for kind in [Kind::Grunt, Kind::Runner, Kind::Spitter, Kind::Brute] {
+            let mut app = playing((CombatPlugin, PlayerPlugin, EnemyPlugin, ProjectilePlugin));
+            let places = [50.0 * Vec2::Y, -50.0 * Vec2::Y, -50.0 * Vec2::X];
+            let near = places.map(|at| of_kind(&mut app, kind, at));
+            let ahead = of_kind(&mut app, kind, Vec2::new(250.0, 0.0));
+            cast(&mut app, &[Spell::Gust], Vec2::X);
+            run_frames(&mut app, 15);
+            let moved = if kind.is_light() {
+                80.0..200.0
+            } else {
+                0.0..5.0
+            };
+            for (enemy, from) in near.into_iter().zip(places) {
+                let way = (place(&app, enemy) - from).dot(from.normalize());
+                assert!(moved.contains(&way.abs()), "{kind:?} {from} {way}");
+                assert!(is_unhurt(&app, enemy), "{kind:?}");
+            }
+            let way = place(&app, ahead).x - 250.0;
+            assert!(moved.contains(&way.abs()), "{kind:?} ahead {way}");
+            assert!(is_unhurt(&app, ahead), "{kind:?}");
+            assert_eq!(count::<Thrown>(&mut app), 0);
+        }
+    }
+
+    #[test]
+    fn a_gust_flies_through_light_enemies_and_a_brute_stops_it_unless_it_pierces() {
+        for (spells, kind, flies_on) in [
+            (&[Spell::Gust][..], Kind::Grunt, true),
+            (&[Spell::Gust], Kind::Brute, false),
+            (&[Spell::Pierce, Spell::Gust], Kind::Brute, true),
+        ] {
+            let mut app = playing((CombatPlugin, ProjectilePlugin));
+            of_kind(&mut app, kind, Vec2::new(150.0, 0.0));
+            cast(&mut app, spells, Vec2::X);
+            run_frames(&mut app, 6);
+            assert_eq!(count::<Projectile>(&mut app) == 1, flies_on, "{spells:?}");
+        }
+    }
+
+    #[test]
+    fn a_gust_throws_nobody_behind_a_wall() {
+        let mut app = playing((CombatPlugin, PlayerPlugin, EnemyPlugin, ProjectilePlugin));
+        app.insert_resource(Level::with_a_wall_from_100_to_160_open_around_y_250());
+        let behind = of_kind(&mut app, Kind::Grunt, Vec2::new(175.0, 0.0));
+        let wind = Shot {
+            gust: 200.0,
+            ..PLAIN
+        };
+        launch(&mut app, wind, Vec2::NEG_X);
+        run_frames(&mut app, 3);
+        assert_eq!(place(&app, behind), Vec2::new(175.0, 0.0));
+    }
+
+    #[derive(Resource, Default)]
+    struct Splashes(Vec<Vec2>);
+
+    #[test]
+    fn a_flask_bursts_once_for_every_hit_and_a_carried_one_where_its_spark_hits() {
+        for (spells, bursts, damage) in [
+            (&[Spell::OilFlask][..], 1, 2.0),
+            (&[Spell::TriggerSpark, Spell::OilFlask], 1, 12.0),
+            (&[Spell::Pierce, Spell::OilFlask], 2, 2.0),
+        ] {
+            let mut app = playing((CombatPlugin, ProjectilePlugin));
+            app.init_resource::<Splashes>().add_observer(
+                |splash: On<Splash>, mut all: ResMut<Splashes>| all.0.push(splash.at),
+            );
+            let enemies = [120.0, 220.0].map(|x| enemy_at(&mut app, 100.0, x));
+            cast(&mut app, spells, Vec2::X);
+            run_frames(&mut app, 8);
+            let splashes = &app.world().resource::<Splashes>().0;
+            assert_eq!(splashes.len(), bursts, "{spells:?}");
+            assert!(splashes[0].distance(place(&app, enemies[0])) < 30.0);
+            assert_eq!(health(&app, enemies[0]), 100.0 - damage, "{spells:?}");
+        }
     }
 
     fn walled() -> App {

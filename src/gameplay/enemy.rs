@@ -20,6 +20,8 @@ const SPITTER_DISTANCE: f32 = 250.0;
 const SPIT_RANGE: f32 = SPITTER_DISTANCE + 10.0;
 const SHOVING_ROUNDS: usize = 8;
 const NOTICED_WITHIN: f32 = 420.0;
+const SLOWED_PER_SECOND: f32 = 4.0;
+const SLOWEST_THROWN: f32 = 40.0;
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
 pub struct EnemyPlugin;
@@ -32,7 +34,12 @@ impl Plugin for EnemyPlugin {
             .add_systems(
                 Update,
                 (
-                    (wake.after(find_ways), chase, keep_apart.in_set(KeepApart))
+                    (
+                        wake.after(find_ways),
+                        chase,
+                        be_thrown,
+                        keep_apart.in_set(KeepApart),
+                    )
                         .chain()
                         .in_set(Step::Move),
                     spit.in_set(Step::Fire),
@@ -61,7 +68,12 @@ pub struct Enemy {
 #[derive(Component)]
 pub struct WalkedFrom(pub Vec2);
 
-/// Stands where it is until it is hurt or the player comes into its sight.
+/// Flies off with this velocity, slower and slower, on top of its own steps. Gone when it
+/// has come to a stop.
+#[derive(Component)]
+pub struct Thrown(pub Vec2);
+
+/// Stands where it is until it is hurt or thrown or the player comes into its sight.
 #[derive(Component)]
 pub struct Asleep;
 
@@ -92,6 +104,14 @@ pub struct Traits {
 }
 
 impl Kind {
+    /// Whether wind moves it.
+    pub fn is_light(self) -> bool {
+        match self {
+            Kind::Grunt | Kind::Runner | Kind::Spitter => true,
+            Kind::Brute | Kind::Boss => false,
+        }
+    }
+
     pub fn traits(self) -> Traits {
         match self {
             Kind::Grunt => Traits {
@@ -172,15 +192,15 @@ fn arm_spitter(added: On<Add<Kind>>, kinds: Query<&Kind>, mut commands: Commands
 fn wake(
     player: Single<&Transform, With<Player>>,
     level: Res<Level>,
-    sleepers: Query<(Entity, &Transform, &Health), With<Asleep>>,
+    sleepers: Query<(Entity, &Transform, &Health, Has<Thrown>), With<Asleep>>,
     mut commands: Commands,
 ) {
     let player = player.translation.truncate();
-    for (sleeper, at, health) in &sleepers {
+    for (sleeper, at, health, is_thrown) in &sleepers {
         let at = at.translation.truncate();
         let is_noticed =
             || at.distance(player) <= NOTICED_WITHIN && level.has_free_line(at, player, 0.0);
-        if health.current < health.max || is_noticed() {
+        if is_thrown || health.current < health.max || is_noticed() {
             commands.entity(sleeper).remove::<Asleep>();
         }
     }
@@ -221,6 +241,24 @@ fn chase(
         transform.translation = level
             .walk(from, to, radius.0)
             .extend(transform.translation.z);
+    }
+}
+
+fn be_thrown(
+    time: Res<Time>,
+    level: Res<Level>,
+    mut enemies: Query<(Entity, &mut Transform, &Radius, &mut Thrown)>,
+    mut commands: Commands,
+) {
+    for (enemy, mut transform, radius, mut thrown) in &mut enemies {
+        let from = transform.translation.truncate();
+        let to = from + thrown.0 * time.delta_secs();
+        let at = level.walk(from, to, radius.0);
+        transform.translation = at.extend(transform.translation.z);
+        thrown.0 *= (-SLOWED_PER_SECOND * time.delta_secs()).exp();
+        if thrown.0.length() < SLOWEST_THROWN {
+            commands.entity(enemy).remove::<Thrown>();
+        }
     }
 }
 

@@ -54,9 +54,10 @@ const HELP: [(&str, &str); 8] = [
     ),
     (
         "Fire",
-        "Dead grass burns, and so does the slime that spitters leave. An explosion or a \
-         glowing ember sets it alight, and the fire runs on until only ash is left. It hurts \
-         everything that stands in it, you included. Let them follow you around it.",
+        "Dead grass burns, and so do the slime that spitters leave and the oil from a flask, \
+         which burns hottest. An explosion or a glowing ember sets it alight, and the fire \
+         runs on until only ash is left. It hurts everything that stands in it, you included. \
+         Let them follow you around it.",
     ),
     (
         "Cast order",
@@ -108,14 +109,17 @@ const GLOSSARY: [(&str, &str, &str); 9] = [
         "projectile",
         "Projectile",
         "A spell that flies at the enemy. Spark is fast and weak. Bomb is slow, and its \
-         explosion hurts every enemy around the hit.",
+         explosion hurts every enemy around the hit. Oil flask hardly hurts, but what it \
+         spills burns. Gust hurts nobody: it blows the ground around you free and throws \
+         all but the heaviest enemies back.",
     ),
     (
         "modifier",
         "Modifier",
         "Changes the next [[projectile]] to its right. Damage up makes it hit harder, Bounce \
-         makes it ricochet, Pierce sends it through three enemies, and Homing turns it \
-         towards the nearest one. With no projectile after it, it is wasted.",
+         makes it ricochet, Pierce sends it through three enemies, Homing turns it \
+         towards the nearest one, and Fire trail drops embers behind it, which set oil, slime \
+         and dead grass alight. With no projectile after it, it is wasted.",
     ),
     (
         "multicast",

@@ -7,25 +7,31 @@ use std::mem;
 pub enum Spell {
     Spark,
     Bomb,
+    OilFlask,
+    Gust,
     DoubleCast,
     TripleCast,
     DamageUp,
     Bounce,
     Pierce,
     Homing,
+    FireTrail,
     TriggerSpark,
 }
 
 impl Spell {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 12] = [
         Self::Spark,
         Self::Bomb,
+        Self::OilFlask,
+        Self::Gust,
         Self::DoubleCast,
         Self::TripleCast,
         Self::DamageUp,
         Self::Bounce,
         Self::Pierce,
         Self::Homing,
+        Self::FireTrail,
         Self::TriggerSpark,
     ];
 
@@ -33,12 +39,15 @@ impl Spell {
         match self {
             Self::Spark => "Spark",
             Self::Bomb => "Bomb",
+            Self::OilFlask => "Oil flask",
+            Self::Gust => "Gust",
             Self::DoubleCast => "Double cast",
             Self::TripleCast => "Triple cast",
             Self::DamageUp => "Damage up",
             Self::Bounce => "Bounce",
             Self::Pierce => "Pierce",
             Self::Homing => "Homing",
+            Self::FireTrail => "Fire trail",
             Self::TriggerSpark => "Trigger spark",
         }
     }
@@ -46,9 +55,11 @@ impl Spell {
     /// The sort of spell it is, for the player.
     pub fn kind(self) -> &'static str {
         match self {
-            Self::Spark | Self::Bomb => "Projectile",
+            Self::Spark | Self::Bomb | Self::OilFlask | Self::Gust => "Projectile",
             Self::DoubleCast | Self::TripleCast => "Multicast",
-            Self::DamageUp | Self::Bounce | Self::Pierce | Self::Homing => "Modifier",
+            Self::DamageUp | Self::Bounce | Self::Pierce | Self::Homing | Self::FireTrail => {
+                "Modifier"
+            }
             Self::TriggerSpark => "Trigger",
         }
     }
@@ -58,12 +69,15 @@ impl Spell {
         match self {
             Self::Spark => "Fast, cheap, low damage",
             Self::Bomb => "Slow, explodes on hit",
+            Self::OilFlask => "Drips oil and bursts into a puddle of it, which burns hot and long",
+            Self::Gust => "Blows matter and light enemies away from you, hurts nobody",
             Self::DoubleCast => "Casts the next two spells together",
             Self::TripleCast => "Casts the next three spells together",
             Self::DamageUp => "Next projectile deals double damage",
             Self::Bounce => "Next projectile ricochets twice",
             Self::Pierce => "Next projectile flies through three enemies",
             Self::Homing => "Next projectile turns towards the nearest enemy",
+            Self::FireTrail => "Next projectile drops embers on its way",
             Self::TriggerSpark => "On hit, casts the next spell from the impact",
         }
     }
@@ -73,12 +87,15 @@ impl Spell {
         match self {
             Self::Spark => 5,
             Self::Bomb => 12,
+            Self::OilFlask => 10,
+            Self::Gust => 8,
             Self::DoubleCast => 10,
             Self::TripleCast => 15,
             Self::DamageUp => 8,
             Self::Bounce => 6,
             Self::Pierce => 8,
             Self::Homing => 8,
+            Self::FireTrail => 8,
             Self::TriggerSpark => 12,
         }
     }
@@ -95,12 +112,15 @@ impl Spell {
         match self {
             Self::Spark => 5.0,
             Self::Bomb => 10.0,
+            Self::OilFlask => 7.0,
+            Self::Gust => 6.0,
             Self::DoubleCast => 2.0,
             Self::TripleCast => 3.0,
             Self::DamageUp => 4.0,
             Self::Bounce => 3.0,
             Self::Pierce => 4.0,
             Self::Homing => 3.0,
+            Self::FireTrail => 3.0,
             Self::TriggerSpark => 6.0,
         }
     }
@@ -121,6 +141,13 @@ pub struct Shot {
     pub bounces: u32,
     /// Whether it turns towards the nearest enemy no wall hides from it.
     pub homing: bool,
+    /// How far around a hit oil splashes. Above zero it also drips oil on its way.
+    pub puddle: f32,
+    /// How far around its start it blows matter and light enemies away. Above zero it is a
+    /// wind that takes along what it flies over, and only heavy enemies count as hit.
+    pub gust: f32,
+    /// Whether it drops embers on its way.
+    pub leaves_embers: bool,
     /// Released from the place of every hit.
     pub on_hit: Vec<Shot>,
 }
@@ -133,6 +160,9 @@ const SPARK: Shot = Shot {
     pierces: 0,
     bounces: 0,
     homing: false,
+    puddle: 0.0,
+    gust: 0.0,
+    leaves_embers: false,
     on_hit: Vec::new(),
 };
 
@@ -144,6 +174,37 @@ const BOMB: Shot = Shot {
     pierces: 0,
     bounces: 0,
     homing: false,
+    puddle: 0.0,
+    gust: 0.0,
+    leaves_embers: false,
+    on_hit: Vec::new(),
+};
+
+const OIL_FLASK: Shot = Shot {
+    speed: 400.0,
+    damage: 2.0,
+    radius: 6.0,
+    blast: 0.0,
+    pierces: 0,
+    bounces: 0,
+    homing: false,
+    puddle: 45.0,
+    gust: 0.0,
+    leaves_embers: false,
+    on_hit: Vec::new(),
+};
+
+const GUST: Shot = Shot {
+    speed: 450.0,
+    damage: 0.0,
+    radius: 22.0,
+    blast: 0.0,
+    pierces: 0,
+    bounces: 0,
+    homing: false,
+    puddle: 0.0,
+    gust: 80.0,
+    leaves_embers: false,
     on_hit: Vec::new(),
 };
 
@@ -183,6 +244,7 @@ pub fn next_cast(slots: &[Option<Spell>], from: usize) -> Option<Cast> {
         pierces: 0,
         bounces: 0,
         homing: false,
+        leaves_embers: false,
     };
     let shots = draw.shots(1);
     let mana_cost = draw.mana_cost;
@@ -200,6 +262,7 @@ struct Draw<'a, I> {
     pierces: u32,
     bounces: u32,
     homing: bool,
+    leaves_embers: bool,
 }
 
 impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
@@ -213,6 +276,8 @@ impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
             match spell {
                 Spell::Spark => shots.push(self.modified(SPARK)),
                 Spell::Bomb => shots.push(self.modified(BOMB)),
+                Spell::OilFlask => shots.push(self.modified(OIL_FLASK)),
+                Spell::Gust => shots.push(self.modified(GUST)),
                 Spell::TriggerSpark => {
                     let spark = self.modified(SPARK);
                     shots.push(Shot {
@@ -238,6 +303,10 @@ impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
                     self.homing = true;
                     wanted += 1;
                 }
+                Spell::FireTrail => {
+                    self.leaves_embers = true;
+                    wanted += 1;
+                }
             }
         }
         shots
@@ -249,6 +318,7 @@ impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
             pierces: shot.pierces + mem::take(&mut self.pierces),
             bounces: shot.bounces + mem::take(&mut self.bounces),
             homing: shot.homing || mem::take(&mut self.homing),
+            leaves_embers: shot.leaves_embers || mem::take(&mut self.leaves_embers),
             ..shot
         }
     }
@@ -339,6 +409,9 @@ mod tests {
             [
                 Some(10.0),
                 Some(25.0),
+                Some(2.0),
+                Some(0.0),
+                None,
                 None,
                 None,
                 None,
@@ -429,6 +502,14 @@ mod tests {
         assert_eq!(
             first_shots(&[TripleCast, Pierce, Spark, Homing, Bomb, Spark]),
             [piercing, homing, SPARK]
+        );
+        let burning = Shot {
+            leaves_embers: true,
+            ..GUST
+        };
+        assert_eq!(
+            first_shots(&[DoubleCast, FireTrail, Gust, OilFlask]),
+            [burning, OIL_FLASK]
         );
         assert_eq!(
             first_shots(&[DamageUp, TriggerSpark, Bomb]),

@@ -2,6 +2,7 @@
 //! the ground until the fight ends or something stirs them again. Some kinds burn, and fire
 //! hurts bodies.
 
+mod casting;
 mod drawing;
 mod fire;
 mod lying;
@@ -35,8 +36,9 @@ const CLOD_SIZE: f32 = 4.0;
 const LOOSENESS: f32 = 0.13;
 
 /// Throws matter where bodies are hit and killed, shots explode and shots end, and stirs
-/// what lies where shots explode, bodies walk and shots fly low. Grows the grass of every
-/// level, lets fire spread and hurts who stands in it.
+/// what lies where shots explode, bodies walk and shots fly low. Lets spells spill oil, drop
+/// embers and blow matter away. Grows the grass of every level, lets fire spread and hurts
+/// who stands in it.
 pub struct MatterPlugin;
 
 impl Plugin for MatterPlugin {
@@ -46,6 +48,7 @@ impl Plugin for MatterPlugin {
             grow_grass,
             throwing::listen,
             stirring::stir,
+            casting::cast,
             fire::burn,
         ));
     }
@@ -100,6 +103,7 @@ enum Matter {
     Slime,
     Grass,
     Fire,
+    Oil,
 }
 
 struct Traits {
@@ -114,7 +118,7 @@ struct Traits {
 }
 
 impl Matter {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Blood,
         Self::Ember,
         Self::Ash,
@@ -123,6 +127,7 @@ impl Matter {
         Self::Slime,
         Self::Grass,
         Self::Fire,
+        Self::Oil,
     ];
 
     fn glows_for(self) -> Option<f32> {
@@ -207,6 +212,16 @@ impl Matter {
                 steepest: 1,
                 clod: 3,
                 fuel: None,
+                clings: true,
+            },
+            Self::Oil => Traits {
+                color: Srgba::rgb(0.2, 0.17, 0.26),
+                weight: 1.2,
+                grip: 480.0,
+                spring: 0.0,
+                steepest: 1,
+                clod: 5,
+                fuel: Some(2.0),
                 clings: true,
             },
         }

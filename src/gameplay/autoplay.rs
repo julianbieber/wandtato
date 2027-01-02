@@ -288,13 +288,14 @@ fn fill(wand: &mut Wand, bag: &mut Bag) {
 
 fn is_projectile(spell: Spell) -> bool {
     match spell {
-        Spell::Spark | Spell::Bomb | Spell::TriggerSpark => true,
+        Spell::Spark | Spell::Bomb | Spell::OilFlask | Spell::Gust | Spell::TriggerSpark => true,
         Spell::DoubleCast
         | Spell::TripleCast
         | Spell::DamageUp
         | Spell::Bounce
         | Spell::Pierce
-        | Spell::Homing => false,
+        | Spell::Homing
+        | Spell::FireTrail => false,
     }
 }
 

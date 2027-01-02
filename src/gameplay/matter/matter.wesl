@@ -9,13 +9,14 @@ const SCATTERED_AT_REST: f32 = 0.25;
 const MOON: vec3<f32> = vec3(-0.55, 0.6, 0.58);
 const MOONLIGHT: vec3<f32> = vec3(0.07, 0.085, 0.12);
 
+const HEIGHTS: u32 = 8u;
 const SHADES: u32 = 32u;
 const STEEPNESS: f32 = 0.45;
 const SHADOW: f32 = 0.45;
 
 struct Look {
     corner: vec4<f32>,
-    colors: array<vec4<f32>, 8>,
+    colors: array<vec4<f32>, 16>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var grains: texture_2d<u32>;
@@ -33,20 +34,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let at = in.world_position.xy;
     let cell = vec2<i32>(floor(at / look.corner.z) - look.corner.xy);
     let grain = textureLoad(grains, cell, 0).rg;
-    if grain.g == 0u {
+    if grain.g % HEIGHTS == 0u {
         let is_shaded = height(cell + vec2(-1, 1)) > 0.0;
         return vec4(0.0, 0.0, 0.0, select(0.0, SHADOW, is_shaded));
     }
     let east = height(cell + vec2(1, 0)) - height(cell - vec2(1, 0));
     let north = height(cell + vec2(0, 1)) - height(cell - vec2(0, 1));
     let up = normalize(vec3(-vec2(east, north) * STEEPNESS, 1.0));
-    let shade = 0.75 + 0.5 * f32(grain.r % SHADES) / f32(SHADES);
-    return vec4(lit(look.colors[grain.r / SHADES].rgb * shade, up, SCATTERED_AT_REST, at), 1.0);
+    let shade = 0.75 + 0.5 * f32(grain.g / HEIGHTS) / f32(SHADES);
+    return vec4(lit(look.colors[grain.r].rgb * shade, up, SCATTERED_AT_REST, at), 1.0);
 }
 
 fn height(cell: vec2<i32>) -> f32 {
     let size = vec2<i32>(textureDimensions(grains));
-    return f32(textureLoad(grains, clamp(cell, vec2(0), size - 1), 0).g);
+    return f32(textureLoad(grains, clamp(cell, vec2(0), size - 1), 0).g % HEIGHTS);
 }
 
 fn lit(color: vec3<f32>, up: vec3<f32>, scattered: f32, at: vec2<f32>) -> vec3<f32> {
