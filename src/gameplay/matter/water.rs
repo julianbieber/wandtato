@@ -16,7 +16,7 @@ const SPEED_KEPT: f32 = 0.5;
 const HELD_FOR: f32 = 2.0;
 const PLACES_UNDER_A_BODY: usize = 24;
 const LEAST_PLACES: usize = 6;
-const FOOT: f32 = 0.8;
+pub const FOOT: f32 = 0.8;
 const GOLDEN_TURN: f32 = 0.381_966;
 
 pub fn wade(app: &mut App) {
@@ -113,7 +113,8 @@ fn let_slide(
     }
 }
 
-fn stands_in(at: Vec2, radius: f32, is_it: impl Fn(IVec2) -> bool) -> bool {
+/// Whether enough of the ground under a body's feet is what `is_it` asks for.
+pub fn stands_in(at: Vec2, radius: f32, is_it: impl Fn(IVec2) -> bool) -> bool {
     let places = (0..PLACES_UNDER_A_BODY)
         .map(|place| {
             let out = ((place as f32 + 0.5) / PLACES_UNDER_A_BODY as f32).sqrt();

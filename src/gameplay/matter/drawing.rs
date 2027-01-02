@@ -17,6 +17,7 @@ use bevy::{
 
 use super::{
     Flying, Grains, Matter,
+    arcs::Arcs,
     lying::{CELL, CHUNK, Changes, Column, HIGHEST, Lying, cell_at, centre_of},
 };
 use crate::{
@@ -61,6 +62,11 @@ const FLAME_CORE: Vec3 = Vec3::new(1.0, 0.72, 0.2);
 const WHITE_HOT: Vec3 = Vec3::new(1.0, 0.72, 0.28);
 const RED_HOT: Vec3 = Vec3::new(1.0, 0.2, 0.02);
 const DARK_RED: Vec3 = Vec3::new(0.28, 0.02, 0.0);
+
+const ARC_GLOW: Vec4 = Vec4::new(1.0, 0.85, 0.25, 0.3);
+const ARC_CORE: Vec4 = Vec4::new(1.0, 1.0, 0.85, 1.0);
+const ARC_GLOW_WIDTH: f32 = 6.0;
+const ARC_WIDTH: f32 = 1.8;
 
 pub fn draw(app: &mut App) {
     embedded_asset!(app, "matter.wesl");
@@ -354,6 +360,7 @@ fn draw_lying(
 fn draw_flying(
     eye: Eye,
     grains: Res<Grains>,
+    arcs: Query<&Arcs>,
     time: Res<GlowTime>,
     bodies: Query<(&Transform, &Radius), Or<(With<Player>, With<Enemy>)>>,
     flying_picture: Single<&Mesh2d, With<FlyingPicture>>,
@@ -407,6 +414,14 @@ fn draw_flying(
     for (at, heat) in flames {
         bright.add_flame(at, heat, time.seconds);
     }
+    for (width, color) in [(ARC_GLOW_WIDTH, ARC_GLOW), (ARC_WIDTH, ARC_CORE)] {
+        for arcs in &arcs {
+            let color = color * Vec4::ONE.with_w(arcs.strength());
+            for (from, to) in arcs.pieces() {
+                bright.add(&Quad::between(from, to, width), color);
+            }
+        }
+    }
     let pictures = [(&flying_picture.0, dull), (&glowing_picture.0, bright)];
     for ((picture, quads), was_empty) in pictures.into_iter().zip(&mut *was_empty) {
         let is_empty = quads.corners.is_empty();
@@ -451,6 +466,15 @@ impl Quad {
             at,
             along: Vec2::X * CELL / 2.0,
             across: Vec2::Y * CELL / 2.0,
+        }
+    }
+
+    fn between(from: Vec2, to: Vec2, width: f32) -> Self {
+        let along = (to - from) / 2.0;
+        Self {
+            at: from + along,
+            along,
+            across: along.normalize_or_zero().perp() * width / 2.0,
         }
     }
 

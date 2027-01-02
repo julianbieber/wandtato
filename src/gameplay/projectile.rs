@@ -23,6 +23,7 @@ const COLOR: Color = Color::srgb(1.0, 0.9, 0.4);
 const COLOR_OF_OIL: Color = Color::srgb(0.9, 0.5, 0.15);
 const COLOR_OF_WATER: Color = Color::srgb(0.2, 0.5, 0.95);
 const COLOR_OF_FROST: Color = Color::srgb(0.5, 0.75, 1.0);
+const COLOR_OF_LIGHTNING: Color = Color::srgb(1.0, 0.98, 0.7);
 const COLOR_OF_WIND: Color = Color::srgb(0.35, 0.42, 0.5);
 const BLOWN_AT: f32 = 620.0;
 const REACH: f32 = 90.0;
@@ -141,6 +142,13 @@ pub struct Splash {
     pub puddle: Puddle,
 }
 
+/// Triggered when a shot meets an enemy, before the enemy takes any damage from it.
+#[derive(Event)]
+pub struct Struck {
+    pub shot: Entity,
+    pub body: Entity,
+}
+
 /// A complete projectile to spawn at `position`, lasting until it is spent on an enemy
 /// or a wall, leaves the [`battlefield`], or the fight ends.
 pub fn projectile(projectile: Projectile, position: Vec2) -> impl Bundle {
@@ -161,6 +169,8 @@ fn color_of(shot: &Shot) -> Color {
         COLOR_OF_WIND
     } else if shot.freezes {
         COLOR_OF_FROST
+    } else if shot.shocks {
+        COLOR_OF_LIGHTNING
     } else {
         match shot.puddle.map(|puddle| puddle.of) {
             Some(Liquid::Oil) => COLOR_OF_OIL,
@@ -295,6 +305,9 @@ fn strike(
 ) {
     for (entity, mut transform, radius, mut projectile) in &mut projectiles {
         while let Some(impact) = first_impact(&projectile, &transform, *radius, &enemies) {
+            if let Some(body) = impact.enemy {
+                commands.trigger(Struck { shot: entity, body });
+            }
             let course = land(&mut projectile, &impact, &enemies, &level, &mut commands);
             if course == Course::Through {
                 continue;
@@ -482,6 +495,7 @@ mod tests {
         puddle: None,
         gust: 0.0,
         freezes: false,
+        shocks: false,
         leaves_embers: false,
         on_hit: Vec::new(),
     };

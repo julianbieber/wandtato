@@ -3,7 +3,10 @@
 
 use std::collections::VecDeque;
 
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use super::{Grain, Matter};
 use crate::gameplay::arena::Level;
@@ -20,6 +23,7 @@ const STEEPER_ONCE_PACKED: usize = 2;
 const MOST_ROLLS: usize = 96;
 const MOST_LEFT: usize = 20_000;
 const WIDEST_HEAP: i32 = 40;
+pub const WIDEST_GAP: i32 = 2;
 const AROUND: [IVec2; 8] = [
     IVec2::new(1, 0),
     IVec2::new(0, 1),
@@ -324,6 +328,38 @@ impl Lying {
             .map(|(_, to)| to)
     }
 
+    /// The water joined to the cells in `from` that are wet, across narrow gaps too, as far as
+    /// `goes_on` allows. Nearest first, each cell with the number of steps the water was
+    /// followed to it, none for a cell of `from`. A step leads at most [`WIDEST_GAP`] cells on in
+    /// each direction.
+    pub fn water_joined_to(
+        &self,
+        from: impl IntoIterator<Item = IVec2>,
+        goes_on: impl Fn(IVec2) -> bool,
+    ) -> Vec<(IVec2, usize)> {
+        let is_open = |cell: IVec2| self.column(cell).is_wet() && goes_on(cell);
+        let mut seen: HashSet<IVec2> = HashSet::default();
+        let mut joined: Vec<_> = from
+            .into_iter()
+            .filter(|cell| is_open(*cell) && seen.insert(*cell))
+            .map(|cell| (cell, 0))
+            .collect();
+        let mut followed = 0;
+        while let Some(&(cell, steps)) = joined.get(followed) {
+            followed += 1;
+            for y in -WIDEST_GAP..=WIDEST_GAP {
+                for x in -WIDEST_GAP..=WIDEST_GAP {
+                    let near = cell + IVec2::new(x, y);
+                    if !seen.contains(&near) && is_open(near) {
+                        seen.insert(near);
+                        joined.push((near, steps + 1));
+                    }
+                }
+            }
+        }
+        joined
+    }
+
     pub fn clear(&mut self) {
         self.chunks.clear();
         self.changed = Changes::Everywhere;
@@ -381,6 +417,20 @@ pub fn cells_within(centre: Vec2, reach: f32) -> impl Iterator<Item = (IVec2, Ve
         .flat_map(move |y| (first.x..=last.x).map(move |x| IVec2::new(x, y)))
         .map(move |cell| (cell, centre_of(cell) - centre))
         .filter(move |(_, off)| off.length_squared() < reach * reach)
+}
+
+/// How far `at` is from the straight way between two places.
+pub fn distance_to_way(at: Vec2, from: Vec2, to: Vec2) -> f32 {
+    let way = to - from;
+    let part = (at - from).dot(way) / way.length_squared().max(f32::EPSILON);
+    at.distance(from + way * part.clamp(0.0, 1.0))
+}
+
+/// The cells whose centres are less than `radius` from the straight way between two places.
+pub fn cells_along(from: Vec2, to: Vec2, radius: f32) -> impl Iterator<Item = IVec2> {
+    cells_within(from.midpoint(to), from.distance(to) / 2.0 + radius)
+        .map(|(cell, _)| cell)
+        .filter(move |cell| distance_to_way(centre_of(*cell), from, to) < radius)
 }
 
 fn is_inside(cell: IVec2, level: &Level) -> bool {

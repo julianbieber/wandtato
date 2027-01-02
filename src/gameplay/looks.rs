@@ -44,6 +44,7 @@ const SPARK_LENGTH: f32 = 6.0;
 const BOMB_LENGTH: f32 = 3.0;
 const FLASK_LENGTH: f32 = 4.0;
 const SHARD_LENGTH: f32 = 6.0;
+const LIGHTNING_LENGTH: f32 = 8.0;
 const GUST_LENGTH: f32 = 3.0;
 const BOLT_LENGTH: f32 = 4.0;
 const EXPLOSION_Z: f32 = -0.5;
@@ -88,6 +89,7 @@ impl Plugin for LooksPlugin {
         embedded_asset!(app, "looks/oil_flask.png");
         embedded_asset!(app, "looks/water_flask.png");
         embedded_asset!(app, "looks/frost_shard.png");
+        embedded_asset!(app, "looks/lightning.png");
         embedded_asset!(app, "looks/gust.png");
         embedded_asset!(app, "looks/bolt.png");
         embedded_asset!(app, "looks/coin.png");
@@ -123,6 +125,7 @@ struct Pictures {
     oil_flask: Handle<Image>,
     water_flask: Handle<Image>,
     frost_shard: Handle<Image>,
+    lightning: Handle<Image>,
     gust: Handle<Image>,
     bolt: Handle<Image>,
     coin: Handle<Image>,
@@ -146,6 +149,7 @@ impl FromWorld for Pictures {
             oil_flask: load_embedded_asset!(assets, "looks/oil_flask.png"),
             water_flask: load_embedded_asset!(assets, "looks/water_flask.png"),
             frost_shard: load_embedded_asset!(assets, "looks/frost_shard.png"),
+            lightning: load_embedded_asset!(assets, "looks/lightning.png"),
             gust: load_embedded_asset!(assets, "looks/gust.png"),
             bolt: load_embedded_asset!(assets, "looks/bolt.png"),
             coin: load_embedded_asset!(assets, "looks/coin.png"),
@@ -404,6 +408,8 @@ fn dress_projectile(
         (&pictures.gust, GUST_LENGTH)
     } else if projectile.shot().freezes {
         (&pictures.frost_shard, SHARD_LENGTH)
+    } else if projectile.shot().shocks {
+        (&pictures.lightning, LIGHTNING_LENGTH)
     } else {
         match projectile.shot().puddle.map(|puddle| puddle.of) {
             Some(Liquid::Oil) => (&pictures.oil_flask, FLASK_LENGTH),
@@ -810,6 +816,10 @@ mod tests {
                 include_bytes!("looks/frost_shard.png").as_slice(),
                 SHARD_LENGTH,
             ),
+            (
+                include_bytes!("looks/lightning.png").as_slice(),
+                LIGHTNING_LENGTH,
+            ),
             (include_bytes!("looks/gust.png").as_slice(), GUST_LENGTH),
             (include_bytes!("looks/bolt.png").as_slice(), BOLT_LENGTH),
         ] {
@@ -861,6 +871,7 @@ mod tests {
             Spell::OilFlask,
             Spell::WaterFlask,
             Spell::FrostShard,
+            Spell::Lightning,
             Spell::Gust,
         ] {
             let shot = cast(&mut app, spell, FAR, Vec2::X);
