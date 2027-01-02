@@ -18,7 +18,8 @@ use super::{
     Phase,
     levels::open_level,
     light::{Lights, LitMaterial, REACHES, lit_material},
-    maze::{Maze, Part, Room},
+    maze::{Maze, Part, Room, WIDEST_BODY},
+    meadow::{Meadow, sow},
     obstacle::{Obstacle, scatter},
 };
 use crate::screens::Screen;
@@ -50,7 +51,6 @@ const DARKER_INSIDE_ROCK: f32 = 0.6;
 
 const EARTH: Srgba = Srgba::rgb(0.29, 0.23, 0.18);
 const LOAM: Srgba = Srgba::rgb(0.37, 0.31, 0.25);
-const DEAD_GRASS: Srgba = Srgba::rgb(0.42, 0.39, 0.25);
 const STONE: Srgba = Srgba::rgb(0.41, 0.41, 0.42);
 const BANK: Srgba = Srgba::rgb(0.52, 0.47, 0.42);
 
@@ -72,36 +72,48 @@ impl Plugin for ArenaPlugin {
 pub struct Level {
     maze: Option<Maze>,
     obstacles: Vec<Obstacle>,
+    meadows: Vec<Meadow>,
 }
 
 impl Level {
-    /// The maze of `rooms` rooms that belongs to `seed`, with obstacles in some of them.
-    /// The largest body has room at the start, around each room's deepest place, and on
-    /// every side of an obstacle. For 6 to 24 rooms.
+    /// The maze of `rooms` rooms that belongs to `seed`, with obstacles and dead grass in
+    /// some of them. The largest body has room at the start, around each room's deepest
+    /// place, and on every side of an obstacle. For 6 to 24 rooms.
     pub fn maze(seed: u64, rooms: usize) -> Self {
         let mut level = Self {
             maze: Some(Maze::new(seed, ARENA_SIZE, ABYSS, rooms)),
-            obstacles: Vec::new(),
+            ..default()
         };
         let deepest: Vec<Vec2> = level.rooms().iter().map(|room| room.deepest).collect();
         level.obstacles = scatter(seed, ARENA_SIZE, &deepest, |at| level.wall_clearance(at));
+        level.sow_grass(seed);
         level
     }
 
-    /// One wide room around the origin with nothing in it, for the fight against the boss.
-    /// It looks a little different for every `seed`.
+    /// One wide room around the origin with nothing in it but dead grass, for the fight
+    /// against the boss. It looks a little different for every `seed`.
     pub fn for_boss(seed: u64) -> Self {
-        Self {
+        let mut level = Self {
             maze: Some(Maze::single_room(seed, ARENA_SIZE, ABYSS, ROOM_OF_THE_BOSS)),
-            obstacles: Vec::new(),
-        }
+            ..default()
+        };
+        level.sow_grass(seed);
+        level
+    }
+
+    fn sow_grass(&mut self, seed: u64) {
+        self.meadows = sow(seed, ARENA_SIZE, |at| self.has_room(at, WIDEST_BODY));
+    }
+
+    pub fn meadows(&self) -> &[Meadow] {
+        &self.meadows
     }
 
     #[cfg(test)]
     pub fn with_obstacles(obstacles: Vec<Obstacle>) -> Self {
         Self {
-            maze: None,
             obstacles,
+            ..default()
         }
     }
 
@@ -140,7 +152,7 @@ impl Level {
         };
         Self {
             maze: Some(Maze::shaped(open, ARENA_SIZE, ABYSS)),
-            obstacles: Vec::new(),
+            ..default()
         }
     }
 
@@ -466,11 +478,6 @@ impl<'a> Land<'a> {
     fn color(&self, at: Vec2) -> Srgba {
         let patches = self.noise(10, at, 7.0) + 0.5 * self.noise(11, at, 26.0);
         let mut color = EARTH.mix(&LOAM, smoothstep(-0.5, 0.5, patches));
-
-        let tufts = self.stretched_noise(12, at, Vec2::new(199.0, 64.0));
-        let meadow = self.noise(13, at, 6.0) + 0.4 * self.noise(14, at, 32.0);
-        let grass = smoothstep(0.1, 0.4, meadow) * (0.55 + 0.45 * tufts);
-        color = color.mix(&DEAD_GRASS, grass.clamp(0.0, 1.0));
 
         let stone = self.stone(at);
         if stone > 0.0 {

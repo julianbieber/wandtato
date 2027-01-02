@@ -32,7 +32,7 @@ const GROUND: &str = "embedded://wandtato/main_screen/ground.png";
 const GROUND_SHAPE: f32 = 16.0 / 9.0;
 const FLICKER: f32 = 0.22;
 
-const HELP: [(&str, &str); 7] = [
+const HELP: [(&str, &str); 8] = [
     (
         "The night",
         "You are alone in the dark with a lantern, and things come for its light. Some \
@@ -51,6 +51,12 @@ const HELP: [(&str, &str); 7] = [
          stops you, them and everything that flies. They know the way to you: meet them in \
          an opening. At the end of some dead ends lies a guarded pile of gold. The map in the \
          corner shows where you have been, and openings you have not taken are bright.",
+    ),
+    (
+        "Fire",
+        "Dead grass burns, and so does the slime that spitters leave. An explosion or a \
+         glowing ember sets it alight, and the fire runs on until only ash is left. It hurts \
+         everything that stands in it, you included. Let them follow you around it.",
     ),
     (
         "Cast order",

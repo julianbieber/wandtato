@@ -103,7 +103,11 @@ impl Grains {
         let chance = 1.0 - (-from.distance(to) * radius / LIGHTNESS).exp();
         for (cell, off) in cells_within(to, foot) {
             for _ in 0..self.lying.column(cell).height() {
-                if self.room() <= LEFT_FOR_BLASTS || self.dice.between(0.0, 1.0) > chance {
+                let top = self.lying.column(cell).top();
+                if top.is_some_and(|grain| grain.matter.traits().clings)
+                    || self.room() <= LEFT_FOR_BLASTS
+                    || self.dice.between(0.0, 1.0) > chance
+                {
                     break;
                 }
                 self.lift(cell, to + off, |matter, dice| {
@@ -347,7 +351,11 @@ mod tests {
             .lying
             .rest(grain, Vec2::ZERO, Vec2::X, &Level::default())
             .unwrap();
-        grains.glowing.push(Glowing { cell, heat: 0.5 });
+        grains.glowing.push(Glowing {
+            cell,
+            matter,
+            heat: 0.5,
+        });
         grains.blow_away(&Level::default(), Vec2::ZERO, 20.0);
         assert!(grains.glowing.is_empty());
         assert_eq!(grains.flying[0].heat, 0.5);

@@ -18,6 +18,7 @@ use super::{
     gold::{Gold, GoldPiece},
     items::Item,
     levels::MazeSeed,
+    matter::Grains,
     player::{Player, Stats},
     shop::{OfferSeed, Shop},
     spell::Spell,
@@ -33,6 +34,10 @@ const LOOK_AHEAD: [f32; 3] = [0.1, 0.25, 0.45];
 const WARY_DISTANCE: f32 = 30.0;
 const WALL_MARGIN: f32 = 90.0;
 const WALL_DREAD: f32 = 1.0;
+const FIRE_SEEN_WITHIN: f32 = 200.0;
+const FIRE_MARGIN: f32 = 10.0;
+const FLAMES_OF_A_FULL_DREAD: f32 = 12.0;
+const FIRE_DREAD: f32 = 2.0;
 const GOLD_PULL: f32 = 3.0;
 
 const UP: KeyCode = KeyCode::KeyW;
@@ -134,6 +139,7 @@ fn steer(
     player: Single<(&Transform, &Radius, &Stats), With<Player>>,
     threats: Query<(&Transform, &Radius), Or<(With<Enemy>, With<Bolt>)>>,
     pieces: Query<&Transform, With<GoldPiece>>,
+    grains: Res<Grains>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
 ) {
     let (at, radius, stats) = *player;
@@ -154,6 +160,11 @@ fn steer(
             .map(|(at, radius)| (at.translation.truncate(), radius.0))
             .filter(|(threat, _)| level.has_free_line(at, *threat, 0.0))
             .collect(),
+        flames: grains
+            .burning()
+            .map(|(flame, _)| flame)
+            .filter(|flame| flame.distance(at) < FIRE_SEEN_WITHIN)
+            .collect(),
         goal: nearest_gold.and_then(|gold| ways.step_from_player(&level, gold, radius.0)),
     };
     keys.release_all();
@@ -168,6 +179,7 @@ struct View<'a> {
     radius: f32,
     speed: f32,
     threats: Vec<(Vec2, f32)>,
+    flames: Vec<Vec2>,
     goal: Option<Vec2>,
 }
 
@@ -212,7 +224,11 @@ impl View<'_> {
             })
             .sum();
         let into_margin = (WALL_MARGIN - self.level.clearance(there)).max(0.0);
-        threats + into_margin / WALL_MARGIN * WALL_DREAD
+        let is_near = |flame: &&Vec2| flame.distance(there) < self.radius + FIRE_MARGIN;
+        let flames = self.flames.iter().filter(is_near).count() as f32;
+        threats
+            + into_margin / WALL_MARGIN * WALL_DREAD
+            + (flames / FLAMES_OF_A_FULL_DREAD).min(1.0) * FIRE_DREAD
     }
 
     fn towards_goal(&self) -> Vec2 {
@@ -359,6 +375,7 @@ mod tests {
             radius: 16.0,
             speed: 260.0,
             threats: Vec::new(),
+            flames: Vec::new(),
             goal: None,
         }
     }

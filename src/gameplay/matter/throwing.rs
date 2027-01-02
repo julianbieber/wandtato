@@ -7,7 +7,7 @@ use crate::gameplay::{
     arena::Level,
     bolt::Bolt,
     combat::{Hit, Killed, Radius, touching},
-    enemy::Enemy,
+    enemy::{Enemy, Kind},
     player::Player,
     projectile::{Explosion, Projectile},
 };
@@ -15,6 +15,8 @@ use crate::gameplay::{
 const BLOOD_PER_DAMAGE: f32 = 3.0;
 const MOST_BLOOD_OF_A_HIT: f32 = 120.0;
 const BLOOD_PER_AREA: f32 = 1.4;
+const SLIME_PER_AREA: f32 = 2.6;
+const SLIME_OF_A_BOLT: usize = 45;
 const EARTH_PER_BLAST: f32 = 15.0;
 const EMBERS_PER_BLAST: f32 = 1.8;
 const ASH_PER_BLAST: f32 = 6.0;
@@ -25,7 +27,8 @@ pub fn listen(app: &mut App) {
     app.add_observer(bleed)
         .add_observer(burst)
         .add_observer(blow_up)
-        .add_observer(chip_edge);
+        .add_observer(chip_edge)
+        .add_observer(spill);
 }
 
 type Shots<'w, 's> = Query<'w, 's, (&'static Transform, &'static Radius), With<Projectile>>;
@@ -67,21 +70,25 @@ fn bleed(
 
 fn burst(
     killed: On<Killed>,
-    enemies: Query<(&Transform, &Radius), With<Enemy>>,
+    enemies: Query<(&Transform, &Radius, Option<&Kind>), With<Enemy>>,
     shots: Shots,
     blasts: Blasts,
     level: Res<Level>,
     mut grains: ResMut<Grains>,
 ) {
-    let Ok((at, radius)) = enemies.get(killed.entity) else {
+    let Ok((at, radius, kind)) = enemies.get(killed.entity) else {
         return;
+    };
+    let (matter, per_area) = match kind {
+        Some(Kind::Spitter) => (Matter::Slime, SLIME_PER_AREA),
+        _ => (Matter::Blood, BLOOD_PER_AREA),
     };
     let push = push_of_shot(&shots, &blasts, at, *radius).unwrap_or_default();
     grains.throw(
         &level,
         Throw {
-            matter: Matter::Blood,
-            count: (radius.0 * radius.0 * BLOOD_PER_AREA) as usize,
+            matter,
+            count: (radius.0 * radius.0 * per_area) as usize,
             from: at.translation.truncate(),
             within: radius.0 * 0.8,
             push: push * 210.0,
@@ -122,7 +129,33 @@ fn blow_up(
             },
         );
     }
+    let blown_away = grains.flying.len();
     grains.blow_away(&level, at.translation.truncate(), blast);
+    grains.catch_in_a_blast(blown_away);
+}
+
+fn spill(
+    ended: On<Remove<Bolt>>,
+    bolts: Query<(&Transform, &Bolt)>,
+    level: Res<Level>,
+    mut grains: ResMut<Grains>,
+) {
+    let Ok((at, bolt)) = bolts.get(ended.entity) else {
+        return;
+    };
+    grains.throw(
+        &level,
+        Throw {
+            matter: Matter::Slime,
+            count: SLIME_OF_A_BOLT,
+            from: at.translation.truncate(),
+            within: 8.0,
+            push: bolt.velocity * 0.3,
+            outward: 30.0,
+            scatter: 40.0,
+            rise: 50.0,
+        },
+    );
 }
 
 fn chip_edge(
