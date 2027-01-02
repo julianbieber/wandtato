@@ -37,6 +37,15 @@ pub struct Plan {
     pillars: Vec<(Vec2, f32)>,
     bends: [Vec2; 2],
     rooms: Vec<PlannedRoom>,
+    openings: Vec<PlannedOpening>,
+}
+
+/// What of a maze a place belongs to, by its index.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    Room(usize),
+    /// The way through the wall between two rooms, up to where either begins.
+    Opening(usize),
 }
 
 /// One room of a [`Plan`], before its straight lines are bent.
@@ -45,6 +54,11 @@ pub struct PlannedRoom {
     pub grounds: Vec<Rect>,
     /// The middles of the openings that lead into it.
     pub openings: Vec<Vec2>,
+}
+
+struct PlannedOpening {
+    rooms: [usize; 2],
+    shape: Shape,
 }
 
 struct Sizes {
@@ -197,10 +211,22 @@ impl Plan {
             .iter()
             .map(|border| opening(border, &layout.leaves, dice))
             .collect();
-        let rooms = layout
-            .rooms()
-            .into_iter()
-            .map(|room| PlannedRoom {
+        let names = layout.rooms();
+        let index = |room| names.iter().position(|name| *name == room);
+        let planned_openings = layout
+            .opened
+            .iter()
+            .zip(&openings)
+            .map(|(border, shape)| PlannedOpening {
+                rooms: border
+                    .rooms
+                    .map(|room| index(room).expect("an opening joins rooms of its layout")),
+                shape: *shape,
+            })
+            .collect();
+        let rooms = names
+            .iter()
+            .map(|&room| PlannedRoom {
                 grounds: layout
                     .leaves
                     .iter()
@@ -221,6 +247,7 @@ impl Plan {
             pillars: Vec::new(),
             bends: [dice.point(), dice.point()],
             rooms,
+            openings: planned_openings,
         };
         for leaf in &layout.leaves {
             plan.raise_pillars(leaf.ground, dice);
@@ -230,6 +257,31 @@ impl Plan {
 
     pub fn rooms(&self) -> &[PlannedRoom] {
         &self.rooms
+    }
+
+    /// The rooms that each opening joins. No two openings join the same two.
+    pub fn joined_rooms(&self) -> impl Iterator<Item = [usize; 2]> {
+        self.openings.iter().map(|opening| opening.rooms)
+    }
+
+    /// What an open place `at` in the maze belongs to. Of a place inside the rock it
+    /// names whichever part is there. `None` beyond the rooms.
+    pub fn part_at(&self, at: Vec2) -> Option<Part> {
+        let at = self.unbent(at);
+        let room_within = |walls: f32| {
+            self.rooms.iter().position(|room| {
+                let mut grounds = room.grounds.iter();
+                grounds.any(|ground| ground.inflate(-walls).contains(at))
+            })
+        };
+        let opening = || {
+            let mut openings = self.openings.iter();
+            openings.position(|opening| opening.shape.openness(at) >= 0.0)
+        };
+        room_within(WALL / 2.0)
+            .map(Part::Room)
+            .or_else(|| opening().map(Part::Opening))
+            .or_else(|| room_within(0.0).map(Part::Room))
     }
 
     /// The open shapes. What is in none of them is rock.

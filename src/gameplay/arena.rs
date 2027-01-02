@@ -17,7 +17,7 @@ use super::{
     Phase,
     levels::open_level,
     light::{Lights, LitMaterial, REACHES, lit_material},
-    maze::{Maze, Room},
+    maze::{Maze, Part, Room},
 };
 use crate::screens::Screen;
 
@@ -85,6 +85,19 @@ impl Level {
     /// The rooms of a maze. The open field has none.
     pub fn rooms(&self) -> &[Room] {
         self.maze.as_ref().map_or(&[], Maze::rooms)
+    }
+
+    /// The rooms that each opening of a maze joins, by their index in [`Level::rooms`].
+    /// No two openings join the same two. The open field has none.
+    pub fn openings(&self) -> impl Iterator<Item = [usize; 2]> {
+        self.maze.iter().flat_map(Maze::openings)
+    }
+
+    /// Which of [`Level::rooms`] or [`Level::openings`] an open place belongs to. Of a
+    /// place inside the rock it names whichever part is there. `None` beyond the rooms,
+    /// and everywhere in the open field.
+    pub fn part_at(&self, at: Vec2) -> Option<Part> {
+        self.maze.as_ref()?.part_at(at)
     }
 
     #[cfg(test)]

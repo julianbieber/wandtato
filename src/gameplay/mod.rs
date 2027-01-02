@@ -17,6 +17,7 @@ mod items;
 mod levels;
 mod light;
 mod looks;
+mod map;
 mod matter;
 mod maze;
 mod menus;
@@ -59,6 +60,7 @@ impl Plugin for GameplayPlugin {
             camera::CameraPlugin,
             feedback::FeedbackPlugin,
             hud::HudPlugin,
+            map::MapPlugin,
             menus::MenusPlugin,
             sigil::SigilPlugin,
             tally::TallyPlugin,

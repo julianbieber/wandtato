@@ -90,6 +90,10 @@ Rooms differ in size and shape, some are corridors, and in some stands a pillar.
 room can be reached. Some are dead ends, and a few loops let the player escape a chase.
 Every opening is wide enough for the largest enemy.
 
+A small map in a corner of the screen shows the rooms entered in this wave, where the player
+is, and which openings lead on: those not yet taken are bright. It shows neither enemies nor
+gold. It can be seen through, and changes corners when the player comes near it.
+
 Two rooms away from the start hold a pile of gold, later up to five, dead ends before
 others. Three enemies stand guard at each until they see the player or are hurt. Guards
 and piles are part of what a wave brings: a third of its gold lies in piles, and every
