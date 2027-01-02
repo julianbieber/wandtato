@@ -160,13 +160,16 @@ fn spill(
 
 fn chip_edge(
     ended: On<Remove<(Projectile, Bolt)>>,
-    shots: Query<&Transform>,
+    shots: Query<(&Transform, Option<&Projectile>)>,
     level: Res<Level>,
     mut grains: ResMut<Grains>,
 ) {
-    let Ok(at) = shots.get(ended.entity) else {
+    let Ok((at, projectile)) = shots.get(ended.entity) else {
         return;
     };
+    if projectile.is_some_and(|it| it.shot().gust > 0.0) {
+        return;
+    }
     let at = at.translation.truncate();
     let edge = level.clamp(at, 0.0);
     let Some(back) = (edge - at).try_normalize() else {

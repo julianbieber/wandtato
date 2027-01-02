@@ -41,6 +41,8 @@ const LANTERN_COLOR: LinearRgba = LinearRgba::rgb(3.0, 1.3, 0.25);
 
 const SPARK_LENGTH: f32 = 6.0;
 const BOMB_LENGTH: f32 = 3.0;
+const FLASK_LENGTH: f32 = 4.0;
+const GUST_LENGTH: f32 = 3.0;
 const BOLT_LENGTH: f32 = 4.0;
 const EXPLOSION_Z: f32 = -0.5;
 const SHOT_Z: f32 = 2.1;
@@ -81,6 +83,8 @@ impl Plugin for LooksPlugin {
         embedded_asset!(app, "looks/glow.png");
         embedded_asset!(app, "looks/spark.png");
         embedded_asset!(app, "looks/bomb.png");
+        embedded_asset!(app, "looks/flask.png");
+        embedded_asset!(app, "looks/gust.png");
         embedded_asset!(app, "looks/bolt.png");
         embedded_asset!(app, "looks/coin.png");
         embedded_asset!(app, "looks/glint.png");
@@ -112,6 +116,8 @@ struct Pictures {
     glow: Handle<Image>,
     spark: Handle<Image>,
     bomb: Handle<Image>,
+    flask: Handle<Image>,
+    gust: Handle<Image>,
     bolt: Handle<Image>,
     coin: Handle<Image>,
     glint: Handle<Image>,
@@ -131,6 +137,8 @@ impl FromWorld for Pictures {
             glow: load_embedded_asset!(assets, "looks/glow.png"),
             spark: load_embedded_asset!(assets, "looks/spark.png"),
             bomb: load_embedded_asset!(assets, "looks/bomb.png"),
+            flask: load_embedded_asset!(assets, "looks/flask.png"),
+            gust: load_embedded_asset!(assets, "looks/gust.png"),
             bolt: load_embedded_asset!(assets, "looks/bolt.png"),
             coin: load_embedded_asset!(assets, "looks/coin.png"),
             glint: load_embedded_asset!(assets, "looks/glint.png"),
@@ -384,6 +392,10 @@ fn dress_projectile(
     };
     let (picture, length) = if projectile.explodes() {
         (&pictures.bomb, BOMB_LENGTH)
+    } else if projectile.shot().gust > 0.0 {
+        (&pictures.gust, GUST_LENGTH)
+    } else if projectile.shot().puddle > 0.0 {
+        (&pictures.flask, FLASK_LENGTH)
     } else {
         (&pictures.spark, SPARK_LENGTH)
     };
@@ -774,6 +786,8 @@ mod tests {
         for (bytes, length) in [
             (include_bytes!("looks/spark.png").as_slice(), SPARK_LENGTH),
             (include_bytes!("looks/bomb.png").as_slice(), BOMB_LENGTH),
+            (include_bytes!("looks/flask.png").as_slice(), FLASK_LENGTH),
+            (include_bytes!("looks/gust.png").as_slice(), GUST_LENGTH),
             (include_bytes!("looks/bolt.png").as_slice(), BOLT_LENGTH),
         ] {
             let picture = picture(bytes);
@@ -816,11 +830,16 @@ mod tests {
     }
 
     #[test]
-    fn spark_bomb_bolt_and_gold_each_have_a_picture_of_their_own() {
+    fn every_shot_and_bolt_and_gold_each_have_a_picture_of_their_own() {
         let mut app = fight();
-        let spark = cast(&mut app, Spell::Spark, FAR, Vec2::X);
-        let mut images = vec![sprite(&app, spark).image.clone()];
-        app.world_mut().despawn(spark);
+        let mut images = Vec::new();
+        for spell in [Spell::Spark, Spell::OilFlask, Spell::Gust] {
+            let shot = cast(&mut app, spell, FAR, Vec2::X);
+            let image = sprite(&app, shot).image.clone();
+            assert!(!images.contains(&image));
+            images.push(image);
+            app.world_mut().despawn(shot);
+        }
         let bomb = cast(&mut app, Spell::Bomb, FAR, Vec2::X);
         let bolt = app.world_mut().spawn(bolt(1.0, FAR, Vec2::ZERO)).id();
         let gold = app.world_mut().spawn(gold_piece(FAR)).id();

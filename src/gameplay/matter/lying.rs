@@ -12,8 +12,9 @@ use crate::gameplay::arena::Level;
 pub const CELL: f32 = 2.0;
 /// How many cells a chunk has along each side.
 pub const CHUNK: i32 = 64;
+/// The most grains that lie on top of each other in one cell.
+pub const HIGHEST: usize = 7;
 
-const HIGHEST: usize = 7;
 const MOST_CHANGES: usize = 20_000;
 const STEEPER_ONCE_PACKED: usize = 2;
 const MOST_ROLLS: usize = 96;

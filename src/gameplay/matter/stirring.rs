@@ -20,7 +20,8 @@ const LEAST_RISE: f32 = 70.0;
 const MOST_RISE: f32 = 150.0;
 const ASTRAY: f32 = 0.15;
 
-const LEFT_FOR_BLASTS: usize = MOST_IN_THE_AIR / 2;
+/// How much of the room in the air only blasts may use.
+pub const LEFT_FOR_BLASTS: usize = MOST_IN_THE_AIR / 2;
 const FOOT: f32 = 0.8;
 const LIGHTNESS: f32 = 90.0;
 const WIDEST_RIDGE: f32 = 14.0;
@@ -29,6 +30,9 @@ const DRAGGED_ALONG: f32 = 0.35;
 const LOWEST_HEAP: usize = 2;
 const PASSED_PER_GRAIN: f32 = 50.0;
 const DRAFT: f32 = 90.0;
+
+const LEAST_SWEPT: f32 = 110.0;
+const MOST_SWEPT: f32 = 220.0;
 
 pub fn stir(app: &mut App) {
     app.add_systems(Update, stir_along.in_set(Step::Fire));
@@ -136,6 +140,27 @@ impl Grains {
                 self.lift(cell, middle + off, |_, dice| {
                     let velocity = (heading + dice.in_circle()) * DRAFT;
                     (velocity, dice.between(LEAST_RISE, MOST_RISE))
+                });
+            }
+        }
+    }
+
+    pub(super) fn sweep(&mut self, from: Vec2, to: Vec2, radius: f32) {
+        let heading = (to - from).normalize_or(Vec2::X);
+        let middle = from.midpoint(to);
+        for (cell, off) in cells_within(middle, from.distance(to) / 2.0 + radius) {
+            if heading.perp().dot(off).abs() >= radius {
+                continue;
+            }
+            for _ in 0..self.lying.column(cell).height() {
+                if self.room() <= LEFT_FOR_BLASTS {
+                    return;
+                }
+                self.lift(cell, middle + off, |matter, dice| {
+                    let rise = dice.between(LEAST_RISE, MOST_RISE);
+                    let onward = heading + dice.in_circle() * ASTRAY;
+                    let way = dice.between(LEAST_SWEPT, MOST_SWEPT);
+                    (onward.normalize() * speed_to_get(way, matter, rise), rise)
                 });
             }
         }

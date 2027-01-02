@@ -17,7 +17,7 @@ use bevy::{
 
 use super::{
     Flying, Grains, Matter,
-    lying::{CELL, CHUNK, Changes, Column, Lying, centre_of},
+    lying::{CELL, CHUNK, Changes, Column, HIGHEST, Lying, cell_at, centre_of},
 };
 use crate::{
     gameplay::{
@@ -35,7 +35,10 @@ const GLOWING_Z: f32 = 1.95;
 
 const CHUNK_SIZE: f32 = CHUNK as f32 * CELL;
 const BYTES: usize = 2;
+const HEIGHTS: u8 = 8;
 const SHADES: u8 = 32;
+const MOST_KINDS: usize = 16;
+const _: () = assert!(HIGHEST < HEIGHTS as usize && Matter::ALL.len() <= MOST_KINDS);
 
 const DULLED_AT_REST: f32 = 0.5;
 
@@ -49,6 +52,7 @@ const FLAME_WIDTH: f32 = 3.4;
 const FLAME_TIP: f32 = 0.25;
 const FLAME_SWAY: f32 = 2.5;
 const FLAME_HEART: f32 = 0.5;
+const ONE_FLAME_OVER_BODIES_IN: i32 = 5;
 
 const FLAME: Vec3 = Vec3::new(1.0, 0.24, 0.02);
 const FLAME_CORE: Vec3 = Vec3::new(1.0, 0.72, 0.2);
@@ -90,7 +94,7 @@ struct Ground {
 #[derive(ShaderType, Clone)]
 struct Look {
     corner: Vec4,
-    colors: [Vec4; Matter::ALL.len()],
+    colors: [Vec4; MOST_KINDS],
 }
 
 impl LitMaterial for Ground {
@@ -221,8 +225,8 @@ impl Window {
 
 fn texel_of(column: &Column) -> [u8; BYTES] {
     column.top().map_or([0; BYTES], |grain| {
-        let look = grain.matter as u8 * SHADES + grain.shade % SHADES;
-        [look, column.height() as u8]
+        let height = column.height() as u8;
+        [grain.matter as u8, grain.shade % SHADES * HEIGHTS + height]
     })
 }
 
@@ -236,7 +240,11 @@ fn spawn_pictures(
     mut commands: Commands,
 ) {
     *window = Window::default();
-    let palette = Matter::ALL.map(|matter| matter.traits().color);
+    let mut colors_at_rest = [Vec4::ZERO; MOST_KINDS];
+    for matter in Matter::ALL {
+        let color = LinearRgba::from(matter.traits().color) * DULLED_AT_REST;
+        colors_at_rest[matter as usize] = color.to_vec4();
+    }
     commands.spawn((
         DespawnOnExit(Screen::Gameplay),
         NoFrustumCulling,
@@ -253,7 +261,7 @@ fn spawn_pictures(
             )),
             look: Look {
                 corner: Vec4::ZERO,
-                colors: palette.map(|color| (LinearRgba::from(color) * DULLED_AT_REST).to_vec4()),
+                colors: colors_at_rest,
             },
         })),
         Transform::from_xyz(0.0, 0.0, LYING_Z),
@@ -383,6 +391,10 @@ fn draw_flying(
     let mut flames: Vec<(Vec2, f32)> = grains
         .burning()
         .filter(|(at, _)| view.contains(*at))
+        .filter(|(at, _)| {
+            let hides_a_body = is_covered(*at) || is_covered(*at + Vec2::Y * FLAME_HEIGHT / 2.0);
+            !hides_a_body || is_drawn_over_bodies(*at)
+        })
         .collect();
     flames.sort_by(|(a, _), (b, _)| b.y.total_cmp(&a.y));
     for (at, heat) in flames {
@@ -399,6 +411,11 @@ fn draw_flying(
             warn!("what flies about cannot be drawn: {error}");
         }
     }
+}
+
+fn is_drawn_over_bodies(flame: Vec2) -> bool {
+    let cell = cell_at(flame);
+    (cell.x + 2 * cell.y).rem_euclid(ONE_FLAME_OVER_BODIES_IN) == 0
 }
 
 fn shade_of(shade: u8) -> f32 {
@@ -515,7 +532,7 @@ impl Quads {
 mod tests {
     use super::*;
     use crate::gameplay::arena::Level;
-    use crate::gameplay::matter::{Grain, lying::cell_at};
+    use crate::gameplay::matter::Grain;
 
     fn seen_from(eye: Vec2, lying: &Lying) -> Window {
         let mut window = Window::default();
@@ -553,7 +570,7 @@ mod tests {
         lying.rest(grain, at, Vec2::X, &Level::default());
         for eye in [Vec2::ZERO, Vec2::new(300.0, -150.0)] {
             let window = seen_from(eye, &lying);
-            assert_eq!(texel(&window, at), [Matter::Chip as u8 * SHADES + 3, 1]);
+            assert_eq!(texel(&window, at), [Matter::Chip as u8, 3 * HEIGHTS + 1]);
             assert_eq!(window.bytes.iter().filter(|byte| **byte > 0).count(), 2);
         }
     }

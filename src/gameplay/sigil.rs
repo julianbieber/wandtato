@@ -53,12 +53,15 @@ pub fn color(spell: Spell) -> Color {
     match spell {
         Spell::Spark => Color::srgb(1.0, 0.85, 0.42),
         Spell::Bomb => Color::srgb(1.0, 0.56, 0.24),
+        Spell::OilFlask => Color::srgb(0.72, 0.56, 0.3),
+        Spell::Gust => Color::srgb(0.6, 0.95, 1.0),
         Spell::DoubleCast => Color::srgb(0.47, 0.71, 0.92),
         Spell::TripleCast => Color::srgb(0.3, 0.82, 0.78),
         Spell::DamageUp => Color::srgb(0.93, 0.36, 0.3),
         Spell::Bounce => Color::srgb(0.58, 0.77, 0.45),
         Spell::Pierce => Color::srgb(0.84, 0.85, 0.88),
         Spell::Homing => Color::srgb(0.97, 0.55, 0.76),
+        Spell::FireTrail => Color::srgb(0.98, 0.28, 0.52),
         Spell::TriggerSpark => Color::srgb(0.74, 0.55, 0.93),
     }
 }
@@ -79,6 +82,9 @@ fn place(spell: Spell) -> Rect {
         Spell::Pierce => 6.0,
         Spell::Homing => 7.0,
         Spell::TripleCast => 8.0,
+        Spell::OilFlask => 9.0,
+        Spell::FireTrail => 10.0,
+        Spell::Gust => 11.0,
     };
     let corner = Vec2::new(column * TEXELS, 0.0);
     Rect::from_corners(corner, corner + TEXELS)
