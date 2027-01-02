@@ -32,7 +32,7 @@ const GROUND: &str = "embedded://wandtato/main_screen/ground.png";
 const GROUND_SHAPE: f32 = 16.0 / 9.0;
 const FLICKER: f32 = 0.22;
 
-const HELP: [(&str, &str); 8] = [
+const HELP: [(&str, &str); 9] = [
     (
         "The night",
         "You are alone in the dark with a lantern, and things come for its light. Some \
@@ -59,6 +59,12 @@ const HELP: [(&str, &str); 8] = [
          runs on until only ash is left. It hurts everything that stands in it, you included. \
          Let them follow you around it. Water, which is blue and comes from a flask, puts fire \
          out and lets none across. They wade through it at half their speed, and you do not.",
+    ),
+    (
+        "Ice",
+        "A Frost shard turns water to ice. Whoever stands in it is held for a moment, all but \
+         the boss, and they slide on it afterwards. You do neither. Ice thaws after a while, \
+         and at once where fire reaches it.",
     ),
     (
         "Cast order",
@@ -112,7 +118,7 @@ const GLOSSARY: [(&str, &str, &str); 9] = [
         "A spell that flies at the enemy. Spark is fast and weak. Bomb is slow, and its \
          explosion hurts every enemy around the hit. Oil flask hardly hurts, but what it \
          spills burns. Water flask hardly hurts either: its puddle puts out fire and slows who \
-         follows you. Gust hurts nobody: it blows the ground around you free and throws \
+         follows you. Frost shard is weak, but freezes the puddles it flies into. Gust hurts nobody: it blows the ground around you free and throws \
          all but the heaviest enemies back.",
     ),
     (

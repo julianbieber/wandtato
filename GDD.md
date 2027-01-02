@@ -29,6 +29,7 @@ rather than finished weapons.
 | Bomb | projectile | slow, explodes on hit |
 | Oil flask | projectile | drips oil on its way and bursts into a puddle of it, hurts little by itself |
 | Water flask | projectile | bursts into a puddle of water, which puts out fire and slows enemies, hurts little by itself |
+| Frost shard | projectile | freezes the water it meets to ice, which holds enemies and lets them slide, a weak shot on dry ground |
 | Gust | projectile | blows matter and light enemies away from the player, hurts nobody |
 | Double cast | multicast | casts the next two spells together |
 | Triple cast | multicast | casts the next three spells together |
@@ -39,12 +40,13 @@ rather than finished weapons.
 | Fire trail | modifier | next projectile drops embers on its way |
 | Trigger spark | trigger | on hit, casts the next spell from the impact |
 
-Four of them are made for matter. Oil flask lays oil between the player and a crowd, the
+Five of them are made for matter. Oil flask lays oil between the player and a crowd, the
 embers of a Fire trail light it, and a Gust clears the ground around the player of
 everything that lies there, fire included, and throws it where it flies. Neither oil nor
 embers fall right beside the player: a flask that bursts there spills beyond what it hit.
 A Water flask lays a puddle between the player and a crowd or cuts a gap into a fire. It
-bursts where it hits, beside the player too. Grunts, runners and spitters are light: a
+bursts where it hits, beside the player too. A Frost shard springs the puddle as a trap: shot
+after a flask it stops the crowd that wades in it. Grunts, runners and spitters are light: a
 Gust takes them along and flies on. Brutes and the boss stand firm and stop it.
 
 ## Controls
@@ -87,7 +89,7 @@ heap up where they stop. They lie in the dark like the ground until the wave end
 ground shows where the fighting was. Embers glow until they are ash. What lies there stays
 loose: a blast blows it out into a rim around a crater, whoever walks through a heap leaves
 a track, a shot flying low over one raises a little of it, and a heap dug too steep slides
-apart. Slime, oil, water and grass cling to the ground: only a blast or a Gust moves them. Matter must not hide
+apart. Slime, oil, water, ice and grass cling to the ground: only a blast or a Gust moves them. Matter must not hide
 bodies, shots, gold or numbers.
 
 Some matter burns. Dead grass grows in patches in every level, one of them near the start,
@@ -107,6 +109,15 @@ what burns where it lands, no fuel in it catches fire, and fire does not get acr
 until the wave ends or a blast or a Gust moves it. Enemies of every kind walk at half their
 speed in it, the boss too, but his charge is as fast as ever, so that the red lane holds true.
 The player is not slowed.
+
+A Frost shard turns water to ice: the puddle it starts in, flies over or ends in, all of it
+unless it is very large. It leaves a cold spot where it ends, which freezes once more half a
+second later, so a flask thrown together with it is caught too. Whoever stands in the water
+when it freezes is held for 2 seconds, all but the boss. After that, and whoever walks onto the
+ice later, enemies get going, turn and stop only slowly on it, the boss too while he walks; his
+charge and its warning are as ever. The player is neither held nor slides. Ice is pale blue.
+It lies on top as water does, thaws to water after about 5 seconds, and at once where fire or
+an ember reaches it, which goes out.
 
 ## Audio
 

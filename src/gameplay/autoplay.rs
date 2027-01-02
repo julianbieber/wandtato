@@ -292,6 +292,7 @@ fn is_projectile(spell: Spell) -> bool {
         | Spell::Bomb
         | Spell::OilFlask
         | Spell::WaterFlask
+        | Spell::FrostShard
         | Spell::Gust
         | Spell::TriggerSpark => true,
         Spell::DoubleCast
