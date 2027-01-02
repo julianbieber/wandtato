@@ -9,7 +9,7 @@ use super::{
     arena::Level,
     bolt::{self, bolt},
     combat::{Health, Hit, Killed, Radius, touching},
-    player::{self, Player},
+    player::Player,
     ways::{Ways, find_ways, keep_ways},
 };
 
@@ -18,7 +18,6 @@ const SPIT_PAUSE: Duration = Duration::from_secs(2);
 const SPITTER_DISTANCE: f32 = 250.0;
 const SPIT_RANGE: f32 = SPITTER_DISTANCE + 10.0;
 const SHOVING_ROUNDS: usize = 8;
-const GRAZE: f32 = 2.0;
 const NOTICED_WITHIN: f32 = 420.0;
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
@@ -196,7 +195,7 @@ fn chase(
         let left = from.distance(target) - kept_distance(is_spitter);
         let to = if is_spitter && left <= 0.0 && can_be_spat_at(&level, target, from) {
             from
-        } else if can_reach_straight(&level, target, from, radius.0) {
+        } else if ways.is_straight(&level, from, radius.0) {
             from.move_towards(target, step.min(left.max(0.0)))
         } else {
             let next = ways
@@ -212,11 +211,6 @@ fn chase(
 
 fn can_be_spat_at(level: &Level, player: Vec2, from: Vec2) -> bool {
     level.has_free_line(from, player, bolt::RADIUS)
-}
-
-fn can_reach_straight(level: &Level, player: Vec2, from: Vec2, radius: f32) -> bool {
-    let contact = player.move_towards(from, radius + player::RADIUS);
-    level.has_free_line(from, contact, radius - GRAZE)
 }
 
 fn kept_distance(is_spitter: bool) -> f32 {
@@ -337,7 +331,8 @@ mod tests {
         arena::Level,
         bolt::{Bolt, BoltPlugin},
         combat::CombatPlugin,
-        player::PlayerPlugin,
+        obstacle::{self, Obstacle},
+        player::{self, PlayerPlugin},
         testing::{FRAME, count, playing, run_frames},
     };
 
@@ -699,6 +694,103 @@ mod tests {
                 assert!(at.length() < 260.0, "seed {seed}: one is left at {at}");
             }
         }
+    }
+
+    fn a_rock_at(at: Vec2) -> Level {
+        Level::with_obstacles(vec![Obstacle {
+            kind: obstacle::Kind::Rock,
+            at,
+            radius: 40.0,
+        }])
+    }
+
+    #[test]
+    fn a_crowd_comes_around_both_sides_of_a_rock_to_a_player_behind_it() {
+        let rock = Vec2::new(60.0, 0.0);
+        for kind in [Kind::Grunt, Kind::Runner, Kind::Brute] {
+            let crowd: Vec<(Kind, Vec2)> = (0..12)
+                .map(|index| {
+                    let row = Vec2::new((index / 4) as f32, (index % 4) as f32 - 1.5);
+                    (kind, Vec2::new(300.0, 0.0) + row * 50.0)
+                })
+                .collect();
+            let (mut app, entities) = arena_with_crowd(&crowd);
+            app.insert_resource(a_rock_at(rock));
+            let radius = kind.traits().radius;
+            let (mut above, mut below) = (0, 0);
+            let mut before: Vec<Vec2> = crowd.iter().map(|(_, at)| *at).collect();
+            for _ in 0..150 {
+                run_frames(&mut app, 1);
+                let level = app.world().resource::<Level>();
+                for (&entity, before) in entities.iter().zip(&mut before) {
+                    let at = place(&app, entity);
+                    assert!(level.has_room(at, radius), "{kind:?} at {at}");
+                    if before.x > rock.x && at.x <= rock.x {
+                        above += usize::from(at.y > 0.0);
+                        below += usize::from(at.y < 0.0);
+                    }
+                    *before = at;
+                }
+            }
+            assert!(above >= 3 && below >= 3, "{kind:?}: {above} and {below}");
+            let full = Health::full(100_000.0).current;
+            assert!(player_health(&mut app) < full, "{kind:?}");
+        }
+    }
+
+    fn stand_player_at(app: &mut App, at: Vec2) {
+        app.world_mut()
+            .query_filtered::<&mut Transform, With<Player>>()
+            .single_mut(app.world_mut())
+            .unwrap()
+            .translation = at.extend(0.0);
+    }
+
+    #[test]
+    fn a_single_enemy_reaches_a_player_who_stands_close_to_an_obstacle() {
+        let mut halted = Vec::new();
+        for (obstacle, radius) in [
+            (obstacle::Kind::DeadTree, 14.0),
+            (obstacle::Kind::DeadTree, 18.0),
+            (obstacle::Kind::Rock, 28.0),
+            (obstacle::Kind::Rock, 45.0),
+        ] {
+            for kind in [Kind::Runner, Kind::Grunt, Kind::Brute] {
+                for turn in 0..40 {
+                    let at = Vec2::from_angle(turn as f32 * 1.7) * 25.0;
+                    let aside = Vec2::from_angle(turn as f32 * GOLDEN_ANGLE);
+                    let gap = [0.0, 7.0, 15.0][turn % 3];
+                    let player = at + aside * (radius + player::RADIUS + gap);
+                    let (mut app, entities) = arena_with_crowd(&[(kind, at - aside * 220.0)]);
+                    app.insert_resource(Level::with_obstacles(vec![Obstacle {
+                        kind: obstacle,
+                        at,
+                        radius,
+                    }]));
+                    stand_player_at(&mut app, player + aside * 12.0);
+                    run_frames(&mut app, 1);
+                    stand_player_at(&mut app, player);
+                    run_frames(&mut app, 130);
+                    let left = place(&app, entities[0]).distance(player);
+                    if left > kind.traits().radius + player::RADIUS + 0.5 {
+                        halted.push((obstacle, kind, turn, left));
+                    }
+                }
+            }
+        }
+        assert!(halted.is_empty(), "{} halted: {halted:?}", halted.len());
+    }
+
+    #[test]
+    fn a_spitter_does_not_spit_at_a_player_behind_a_rock_and_walks_until_it_can() {
+        let (mut app, entity) = arena_with(Kind::Spitter, Vec2::new(240.0, 0.0));
+        app.add_plugins(BoltPlugin);
+        app.insert_resource(a_rock_at(Vec2::new(70.0, 0.0)));
+        run_frames(&mut app, 21);
+        assert_eq!(count::<Bolt>(&mut app), 0);
+        run_frames(&mut app, 100);
+        let level = app.world().resource::<Level>();
+        assert!(can_be_spat_at(level, Vec2::ZERO, place(&app, entity)));
     }
 
     #[test]

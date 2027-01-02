@@ -366,12 +366,13 @@ fn home_in(
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::PI;
+    use std::f32::consts::{FRAC_PI_4, PI};
 
     use super::*;
     use crate::gameplay::{
         combat::{CombatPlugin, Health},
         enemy::{EnemyPlugin, enemy},
+        obstacle::{self, Obstacle},
         player::PlayerPlugin,
         testing::{count, playing, run_frames},
     };
@@ -686,6 +687,61 @@ mod tests {
         launch(&mut app, bouncy, Vec2::new(0.8, 0.6));
         run_frames(&mut app, 3);
         assert!(velocity(&mut app).distance(Vec2::new(-400.0, 300.0)) < 1.0);
+    }
+
+    fn with_a_rock_at(at: Vec2) -> App {
+        let mut app = playing((CombatPlugin, ProjectilePlugin));
+        app.insert_resource(Level::with_obstacles(vec![Obstacle {
+            kind: obstacle::Kind::Rock,
+            at,
+            radius: 40.0,
+        }]));
+        app
+    }
+
+    #[test]
+    fn a_rock_stops_a_projectile_at_any_speed() {
+        for speed in [300.0, 600.0, 5000.0] {
+            let mut app = with_a_rock_at(Vec2::new(120.0, 0.0));
+            let behind = enemy_at(&mut app, 10.0, 200.0);
+            launch(&mut app, Shot { speed, ..PLAIN }, Vec2::X);
+            run_frames(&mut app, 8);
+            assert_eq!(health(&app, behind), 10.0, "with {speed}");
+            assert_eq!(count::<Projectile>(&mut app), 0);
+        }
+    }
+
+    #[test]
+    fn a_bouncing_projectile_ricochets_off_the_round_side_of_a_rock() {
+        let aside = 40.0 * FRAC_PI_4.sin();
+        let mut app = with_a_rock_at(Vec2::new(120.0, -aside));
+        let bouncy = Shot {
+            bounces: 1,
+            ..PLAIN
+        };
+        launch(&mut app, bouncy, Vec2::X);
+        run_frames(&mut app, 3);
+        let flies = velocity(&mut app);
+        assert!(flies.y > 450.0, "{flies}");
+    }
+
+    #[test]
+    fn a_bomb_goes_off_at_a_rock_and_hurts_nobody_behind_it() {
+        let mut app = with_a_rock_at(Vec2::new(120.0, 0.0));
+        let behind = enemy_at(&mut app, 10.0, 173.0);
+        let before = app
+            .world_mut()
+            .spawn(enemy(STILL, 10.0, Vec2::new(60.0, 50.0)))
+            .id();
+        let bomb = Shot {
+            blast: 100.0,
+            ..PLAIN
+        };
+        launch(&mut app, bomb, Vec2::X);
+        run_frames(&mut app, 3);
+        assert_eq!(count::<Explosion>(&mut app), 1);
+        assert_eq!(health(&app, before), 6.0);
+        assert_eq!(health(&app, behind), 10.0);
     }
 
     #[test]

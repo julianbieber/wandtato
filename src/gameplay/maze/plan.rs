@@ -604,7 +604,8 @@ fn opening(border: &Border, leaves: &[Leaf], dice: &mut Dice) -> Shape {
     }
 }
 
-struct Dice(u64);
+/// Chance that repeats itself for the same seed.
+pub struct Dice(pub u64);
 
 impl Dice {
     fn next(&mut self) -> u64 {
@@ -618,12 +619,13 @@ impl Dice {
         (self.next() % count as u64) as usize
     }
 
-    fn between(&mut self, range: Range<f32>) -> f32 {
+    pub fn between(&mut self, range: Range<f32>) -> f32 {
         let share = (self.next() >> 40) as f32 / (1 << 24) as f32;
         range.start + (range.end - range.start) * share
     }
 
-    fn chance(&mut self, share: f32) -> bool {
+    /// Whether it happens this time, which it does in a `share` of all cases.
+    pub fn chance(&mut self, share: f32) -> bool {
         self.between(0.0..1.0) < share
     }
 

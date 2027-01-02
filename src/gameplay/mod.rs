@@ -21,6 +21,7 @@ mod map;
 mod matter;
 mod maze;
 mod menus;
+mod obstacle;
 mod player;
 mod projectile;
 mod shop;
@@ -73,6 +74,7 @@ impl Plugin for GameplayPlugin {
             dread::DreadPlugin,
             looks::LooksPlugin,
             matter::MatterPlugin,
+            obstacle::ObstaclePlugin,
         ))
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
     }

@@ -7,9 +7,10 @@ use bevy::prelude::*;
 use super::{
     arena::{ARENA_SIZE, Level},
     maze::WIDEST_BODY,
-    player::Player,
+    player::{self, Player},
 };
 
+const NARROWEST_BODY: f32 = 9.0;
 const SPACING: f32 = 36.0;
 const ROOMY: f32 = WIDEST_BODY + 2.0;
 const DETOUR_AROUND_NARROWS: f32 = 3.0;
@@ -39,6 +40,7 @@ pub fn find_ways(
 pub struct Ways {
     player: Vec2,
     origin: IVec2,
+    ends: Vec<usize>,
     lengths: Vec<f32>,
     next: Vec<usize>,
 }
@@ -54,10 +56,41 @@ impl Ways {
     fn lead_to(&mut self, player: Vec2, level: &Level, is_another_level: bool) {
         self.player = player;
         let origin = (player / SPACING).round().as_ivec2();
-        if is_another_level || self.lengths.is_empty() || self.origin != origin {
+        let ends = self.ends_near_player(level);
+        let has_lost_an_end = self.ends.iter().any(|end| !ends.contains(end));
+        if is_another_level || self.lengths.is_empty() || self.origin != origin || has_lost_an_end {
             self.origin = origin;
+            self.ends = ends;
             self.search(level);
         }
+    }
+
+    /// Whether a body of `radius` at `from` can walk straight on until it touches the
+    /// player.
+    pub fn is_straight(&self, level: &Level, from: Vec2, radius: f32) -> bool {
+        let contact = self.player.move_towards(from, radius + player::RADIUS);
+        level.has_free_line(from, contact, radius - GRAZE)
+    }
+
+    fn ends_near_player(&self, level: &Level) -> Vec<usize> {
+        let is_end_for_all = |node: &usize| {
+            let at = place(*node);
+            let mut bodies = [NARROWEST_BODY, WIDEST_BODY].into_iter();
+            level.has_room(at, WIDEST_BODY)
+                && bodies.all(|radius| self.is_straight(level, at, radius))
+        };
+        let ends: Vec<usize> = nodes_around(self.player, 1)
+            .filter(is_end_for_all)
+            .collect();
+        if !ends.is_empty() {
+            return ends;
+        }
+        nodes_around(self.player, 1)
+            .filter(|&node| {
+                let at = place(node);
+                level.clearance(at) > 0.0 && level.has_free_line(self.player, at, 0.0)
+            })
+            .collect()
     }
 
     /// How long the way from `at` to the player is, or `None` if there is none.
@@ -140,12 +173,9 @@ impl Ways {
         self.next.resize(clearances.len(), NOWHERE);
 
         let mut open = BinaryHeap::new();
-        for node in nodes_around(self.player, 1) {
-            let at = place(node);
-            if clearances[node] > 0.0 && level.has_free_line(self.player, at, 0.0) {
-                self.lengths[node] = at.distance(self.player);
-                open.push(Reverse((self.lengths[node] as u32, node)));
-            }
+        for &node in &self.ends {
+            self.lengths[node] = place(node).distance(self.player);
+            open.push(Reverse((self.lengths[node] as u32, node)));
         }
         while let Some(Reverse((length, node))) = open.pop() {
             if length > self.lengths[node] as u32 {

@@ -34,8 +34,8 @@ pub struct Bolt {
 }
 
 /// A complete bolt to spawn at `from`, flying straight through where `target` is now.
-/// It lasts until it hits the player or a wall, leaves the [`battlefield`], or the fight
-/// ends.
+/// It lasts until it hits the player, a wall or an obstacle, leaves the
+/// [`battlefield`], or the fight ends.
 pub fn bolt(damage: f32, from: Vec2, target: Vec2) -> impl Bundle {
     (
         DespawnOnExit(Phase::Fighting),
@@ -49,9 +49,12 @@ pub fn bolt(damage: f32, from: Vec2, target: Vec2) -> impl Bundle {
     )
 }
 
-fn fly(time: Res<Time>, mut bolts: Query<(&mut Transform, &Bolt)>) {
+fn fly(time: Res<Time>, level: Res<Level>, mut bolts: Query<(&mut Transform, &Bolt)>) {
     for (mut transform, bolt) in &mut bolts {
-        transform.translation += (bolt.velocity * time.delta_secs()).extend(0.0);
+        let from = transform.translation.truncate();
+        let to = from + bolt.velocity * time.delta_secs();
+        let at = level.wall_between(from, to).unwrap_or(to);
+        transform.translation = at.extend(transform.translation.z);
     }
 }
 
@@ -95,6 +98,7 @@ mod tests {
         camera::PICTURE,
         combat::{CombatPlugin, Health},
         enemy::{Enemy, EnemyPlugin, enemy},
+        obstacle::{self, Obstacle},
         player::PlayerPlugin,
         testing::{FRAME, count, playing, run_frames},
     };
@@ -228,6 +232,43 @@ mod tests {
             app.world_mut().resource_mut::<NextState<Phase>>().set(over);
             run_frames(&mut app, 1);
             assert_eq!(count::<Bolt>(&mut app), 0);
+        }
+    }
+
+    #[test]
+    fn a_rock_or_a_tree_between_them_keeps_the_player_from_harm() {
+        for (kind, radius) in [
+            (obstacle::Kind::Rock, 40.0),
+            (obstacle::Kind::DeadTree, 14.0),
+        ] {
+            let mut app = fight_with_bolt_at_player();
+            app.insert_resource(Level::with_obstacles(vec![Obstacle {
+                kind,
+                at: Vec2::new(90.0, 0.0),
+                radius,
+            }]));
+            run_frames(&mut app, FRAMES_TO_CROSS);
+            assert_eq!(damage_taken(&mut app), 0.0, "{kind:?}");
+            assert_eq!(count::<Bolt>(&mut app), 0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_bolt_that_crosses_an_obstacle_within_one_frame_is_stopped() {
+        let radius = 14.0;
+        for start in 0..22 {
+            for aside in [0.0, 6.0, 12.0] {
+                let mut app = playing((PlayerPlugin, BoltPlugin));
+                app.insert_resource(Level::with_obstacles(vec![Obstacle {
+                    kind: obstacle::Kind::DeadTree,
+                    at: Vec2::new(200.0, aside),
+                    radius,
+                }]));
+                let from = Vec2::new(250.0 + start as f32, 0.0);
+                app.world_mut().spawn(bolt(DAMAGE, from, Vec2::ZERO));
+                run_frames(&mut app, 6);
+                assert_eq!(count::<Bolt>(&mut app), 0, "from {from}, {aside} aside");
+            }
         }
     }
 

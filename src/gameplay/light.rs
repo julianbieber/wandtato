@@ -344,7 +344,7 @@ fn gather(
     });
     let mut sources = [Source::default(); MAX_LIGHTS];
     for (source, (at, light)) in sources.iter_mut().zip(&lights) {
-        let at = if level.clearance(*at) < OUT_OF_THE_WALL {
+        let at = if level.wall_clearance(*at) < OUT_OF_THE_WALL {
             level.clamp(*at, OUT_OF_THE_WALL)
         } else {
             *at
