@@ -4,6 +4,7 @@ use bevy::prelude::*;
 
 use super::{Grains, Matter, Throw};
 use crate::gameplay::{
+    Phase,
     arena::Level,
     bolt::Bolt,
     combat::{Hit, Killed, Radius, touching},
@@ -27,8 +28,8 @@ pub fn listen(app: &mut App) {
     app.add_observer(bleed)
         .add_observer(burst)
         .add_observer(blow_up)
-        .add_observer(chip_edge)
-        .add_observer(spill);
+        .add_observer(chip_edge.run_if(in_state(Phase::Fighting)))
+        .add_observer(spill.run_if(in_state(Phase::Fighting)));
 }
 
 type Shots<'w, 's> = Query<'w, 's, (&'static Transform, &'static Radius), With<Projectile>>;
@@ -206,4 +207,71 @@ fn away_from<'a, R: std::borrow::Borrow<Radius>>(
         .map(|(at, _)| (body.translation - at.translation).truncate())
         .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
         .and_then(Vec2::try_normalize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gameplay::{
+        bolt::{BoltPlugin, bolt},
+        matter::move_grains,
+        player::PlayerPlugin,
+        projectile::{ProjectilePlugin, release},
+        spell::{Spell, next_cast},
+        testing::{count, playing, run_frames},
+    };
+    use crate::screens::Screen;
+
+    const AT: Vec2 = Vec2::new(300.0, 100.0);
+    const OUTSIDE: Vec2 = Vec2::new(1e5, 0.0);
+
+    fn fight_with_shots_in_flight() -> App {
+        let mut app = playing((
+            PlayerPlugin,
+            BoltPlugin,
+            ProjectilePlugin,
+            move_grains,
+            listen,
+        ));
+        app.world_mut().spawn(bolt(1.0, AT, 2.0 * AT));
+        app.world_mut().spawn(bolt(1.0, OUTSIDE, 2.0 * OUTSIDE));
+        let cast = next_cast(&[Some(Spell::Spark)], 0).unwrap();
+        release(
+            cast.shots,
+            OUTSIDE,
+            Vec2::X,
+            &Level::default(),
+            &mut app.world_mut().commands(),
+        );
+        app.world_mut().flush();
+        assert_eq!(count::<Bolt>(&mut app), 2);
+        assert!(count::<Projectile>(&mut app) > 0);
+        app
+    }
+
+    fn assert_nothing_is_left(app: &mut App) {
+        run_frames(app, 1);
+        assert_eq!(count::<Bolt>(app) + count::<Projectile>(app), 0);
+        let grains = app.world().resource::<Grains>();
+        assert_eq!(grains.flying.len(), 0);
+        assert_eq!(grains.lying.count(), 0);
+    }
+
+    #[test]
+    fn what_is_in_flight_when_the_fight_ends_leaves_nothing() {
+        for end in [Phase::Break, Phase::Won, Phase::Lost] {
+            let mut app = fight_with_shots_in_flight();
+            app.world_mut().resource_mut::<NextState<Phase>>().set(end);
+            assert_nothing_is_left(&mut app);
+        }
+    }
+
+    #[test]
+    fn what_is_in_flight_when_the_run_is_left_leaves_nothing() {
+        let mut app = fight_with_shots_in_flight();
+        app.world_mut()
+            .resource_mut::<NextState<Screen>>()
+            .set(Screen::Main);
+        assert_nothing_is_left(&mut app);
+    }
 }
