@@ -30,6 +30,7 @@ rather than finished weapons.
 | Oil flask | projectile | drips oil on its way and bursts into a puddle of it, hurts little by itself |
 | Water flask | projectile | bursts into a puddle of water, which puts out fire and slows enemies, hurts little by itself |
 | Frost shard | projectile | freezes the water it meets to ice, which holds enemies and lets them slide, a weak shot on dry ground |
+| Lightning | projectile | fast, hurts every enemy that stands in the puddle it meets, and only what it hits on dry ground |
 | Gust | projectile | blows matter and light enemies away from the player, hurts nobody |
 | Double cast | multicast | casts the next two spells together |
 | Triple cast | multicast | casts the next three spells together |
@@ -40,13 +41,14 @@ rather than finished weapons.
 | Fire trail | modifier | next projectile drops embers on its way |
 | Trigger spark | trigger | on hit, casts the next spell from the impact |
 
-Five of them are made for matter. Oil flask lays oil between the player and a crowd, the
+Six of them are made for matter. Oil flask lays oil between the player and a crowd, the
 embers of a Fire trail light it, and a Gust clears the ground around the player of
 everything that lies there, fire included, and throws it where it flies. Neither oil nor
 embers fall right beside the player: a flask that bursts there spills beyond what it hit.
 A Water flask lays a puddle between the player and a crowd or cuts a gap into a fire. It
 bursts where it hits, beside the player too. A Frost shard springs the puddle as a trap: shot
-after a flask it stops the crowd that wades in it. Grunts, runners and spitters are light: a
+after a flask it stops the crowd that wades in it. Lightning makes the puddle a weapon: one
+bolt hurts the whole crowd in it. Grunts, runners and spitters are light: a
 Gust takes them along and flies on. Brutes and the boss stand firm and stop it.
 
 ## Controls
@@ -118,6 +120,13 @@ ice later, enemies get going, turn and stop only slowly on it, the boss too whil
 charge and its warning are as ever. The player is neither held nor slides. Ice is pale blue.
 It lies on top as water does, thaws to water after about 5 seconds, and at once where fire or
 an ember reaches it, which goes out.
+
+Lightning runs through water. Where it starts in a puddle, flies over one or hits an enemy that
+stands in one, every enemy in the same connected water takes its damage, the boss too, and
+whoever it hits takes that of the hit as well. It flies on, and shocks each puddle only once.
+Where it ends, its charge stays for half a second, so a flask thrown together with it is still
+in time. Ice does not conduct, and the player is never hurt. The shock is seen as bright
+strands that fork through the puddle from where it was struck, and lights up what is around.
 
 ## Audio
 

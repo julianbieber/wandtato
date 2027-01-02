@@ -2,12 +2,14 @@
 //! the ground until the fight ends or something stirs them again. Some kinds burn, and fire
 //! hurts bodies.
 
+mod arcs;
 mod casting;
 mod drawing;
 mod fire;
 mod ice;
 mod lying;
 mod shining;
+mod shock;
 mod stirring;
 mod throwing;
 mod water;
@@ -44,7 +46,8 @@ const LOOSENESS: f32 = 0.13;
 /// what lies where shots explode, bodies walk and shots fly low. Lets spells spill oil and
 /// water, drop embers, blow matter away and freeze water to ice. Grows the grass of every
 /// level, lets fire spread and hurts who stands in it, slows enemies that stand in water, and
-/// holds them where it freezes and lets them slide on ice.
+/// holds them where it freezes and lets them slide on ice. Lets lightning run through water,
+/// where it hurts them.
 pub struct MatterPlugin;
 
 impl Plugin for MatterPlugin {
@@ -57,19 +60,20 @@ impl Plugin for MatterPlugin {
             casting::cast,
             fire::burn,
             water::wade,
+            shock::shock,
         ));
     }
 }
 
-/// Shows matter and lets fire shine. Needs [`MatterPlugin`], a renderer and
-/// [`LightPlugin`].
+/// Shows matter, lets fire shine and shows lightning in water. Needs [`MatterPlugin`], a
+/// renderer and [`LightPlugin`].
 ///
 /// [`LightPlugin`]: super::light::LightPlugin
 pub struct MatterLooksPlugin;
 
 impl Plugin for MatterLooksPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((drawing::draw, shining::shine));
+        app.add_plugins((drawing::draw, shining::shine, arcs::strike_arcs));
     }
 }
 
