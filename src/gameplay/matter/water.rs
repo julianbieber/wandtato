@@ -4,12 +4,13 @@ use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
-use super::{Grains, lying::cell_at};
+use super::{Grains, PlayerFeels, lying::cell_at};
 use crate::gameplay::{
-    Step,
+    Phase, Step,
     boss::Boss,
     combat::Radius,
     enemy::{Enemy, Sliding, WalkedFrom},
+    player::{Hindered, Pace, Player, Stats},
 };
 
 const SPEED_KEPT: f32 = 0.5;
@@ -23,7 +24,8 @@ pub fn wade(app: &mut App) {
     app.add_systems(
         Update,
         (slow_or_hold, let_slide).chain().in_set(Step::Collide),
-    );
+    )
+    .add_systems(OnExit(Phase::Fighting), free_player);
 }
 
 #[derive(Component)]
@@ -43,23 +45,26 @@ fn slow_or_hold(
         Option<&mut Hampered>,
         Has<Boss>,
     )>,
+    feels: Res<PlayerFeels>,
+    players: Query<(Entity, &Transform, &Radius, Option<&Hindered>), With<Player>>,
     mut commands: Commands,
 ) {
+    for player in &players {
+        hinder(player, *feels, &grains, time.delta_secs(), &mut commands);
+    }
     for (entity, at, radius, mut enemy, hampered, is_boss) in &mut enemies {
         let at = at.translation.truncate();
         let (own_speed, held_for) = hampered
             .as_ref()
             .map_or((enemy.speed, 0.0), |it| (it.own_speed, it.held_for));
-        let is_caught = !is_boss
-            && !grains.just_frozen.is_empty()
-            && stands_in(at, radius.0, |cell| grains.just_frozen.contains(&cell));
+        let is_caught = !is_boss && grains.has_just_caught(at, radius.0);
         let held_for = if is_caught {
             HELD_FOR
         } else {
             (held_for - time.delta_secs()).max(0.0)
         };
         let is_held = held_for > 0.0;
-        if !is_held && !stands_in(at, radius.0, |cell| grains.lying.column(cell).is_wet()) {
+        if !is_held && !grains.wets(at, radius.0) {
             if hampered.is_some() {
                 enemy.speed = own_speed;
                 commands.entity(entity).try_remove::<Hampered>();
@@ -81,6 +86,54 @@ fn slow_or_hold(
     grains.just_frozen.clear();
 }
 
+fn hinder(
+    (entity, at, radius, hindered): (Entity, &Transform, &Radius, Option<&Hindered>),
+    feels: PlayerFeels,
+    grains: &Grains,
+    seconds: f32,
+    commands: &mut Commands,
+) {
+    let at = at.translation.truncate();
+    let held_for = if feels.ice && grains.has_just_caught(at, radius.0) {
+        HELD_FOR
+    } else {
+        (hindered.map_or(0.0, |it| it.held_for) - seconds).max(0.0)
+    };
+    let speed_kept = if held_for > 0.0 {
+        0.0
+    } else if feels.water && grains.wets(at, radius.0) {
+        SPEED_KEPT
+    } else {
+        if hindered.is_some() {
+            commands.entity(entity).remove::<Hindered>();
+        }
+        return;
+    };
+    commands.entity(entity).insert(Hindered {
+        speed_kept,
+        held_for,
+    });
+}
+
+fn free_player(player: Single<Entity, With<Player>>, mut commands: Commands) {
+    commands.entity(*player).try_remove::<(Hindered, Sliding)>();
+}
+
+impl Grains {
+    fn has_just_caught(&self, at: Vec2, radius: f32) -> bool {
+        !self.just_frozen.is_empty()
+            && stands_in(at, radius, |cell| self.just_frozen.contains(&cell))
+    }
+
+    fn wets(&self, at: Vec2, radius: f32) -> bool {
+        stands_in(at, radius, |cell| self.lying.column(cell).is_wet())
+    }
+
+    fn is_icy_under(&self, at: Vec2, radius: f32) -> bool {
+        stands_in(at, radius, |cell| self.lying.column(cell).is_icy())
+    }
+}
+
 fn let_slide(
     time: Res<Time>,
     grains: Res<Grains>,
@@ -93,23 +146,43 @@ fn let_slide(
         Has<Sliding>,
         Option<&Boss>,
     )>,
+    feels: Res<PlayerFeels>,
+    players: Query<
+        (
+            Entity,
+            &Transform,
+            &Pace,
+            &Radius,
+            &Stats,
+            Has<Sliding>,
+            Option<&Hindered>,
+        ),
+        With<Player>,
+    >,
     mut commands: Commands,
 ) {
+    let mut slide_on = |entity, slides: bool, is_on_ice: bool, velocity: Vec2, speed| {
+        if is_on_ice && !slides {
+            commands
+                .entity(entity)
+                .try_insert(Sliding(velocity.clamp_length_max(speed)));
+        } else if slides && !is_on_ice {
+            commands.entity(entity).try_remove::<Sliding>();
+        }
+    };
+    for (entity, at, pace, radius, stats, slides, hindered) in &players {
+        let at = at.translation.truncate();
+        let is_held = hindered.is_some_and(|it| it.held_for > 0.0);
+        let is_on_ice = feels.ice && !is_held && grains.is_icy_under(at, radius.0);
+        slide_on(entity, slides, is_on_ice, pace.0, stats.speed);
+    }
     for (entity, at, walked_from, radius, enemy, slides, boss) in &enemies {
         let at = at.translation.truncate();
         let is_held = enemy.speed <= 0.0;
         let is_charging = boss.is_some_and(|boss| boss.charge().is_some());
-        let is_on_ice = !is_held
-            && !is_charging
-            && stands_in(at, radius.0, |cell| grains.lying.column(cell).is_icy());
-        if is_on_ice && !slides {
-            let velocity = (at - walked_from.0) / time.delta_secs().max(f32::EPSILON);
-            commands
-                .entity(entity)
-                .try_insert(Sliding(velocity.clamp_length_max(enemy.speed)));
-        } else if slides && !is_on_ice {
-            commands.entity(entity).try_remove::<Sliding>();
-        }
+        let is_on_ice = !is_held && !is_charging && grains.is_icy_under(at, radius.0);
+        let velocity = (at - walked_from.0) / time.delta_secs().max(f32::EPSILON);
+        slide_on(entity, slides, is_on_ice, velocity, enemy.speed);
     }
 }
 
@@ -137,7 +210,7 @@ mod tests {
             Glowing, Grain, Matter, MatterPlugin,
             lying::{cells_within, centre_of},
         },
-        player::{Player, PlayerPlugin},
+        player::PlayerPlugin,
         projectile::{ProjectilePlugin, release},
         spell::{Spell, next_cast},
         testing::{FRAME, playing, run_frames},
@@ -320,6 +393,91 @@ mod tests {
         assert_eq!(way(Some(Matter::Water), false), dry);
         assert_eq!(way(Some(Matter::Water), true), dry);
         assert_eq!(way(Some(Matter::Ice), false), dry);
+    }
+
+    fn fight_on(ground: Option<Matter>, feels: PlayerFeels) -> App {
+        let mut app = fight();
+        app.insert_resource(feels);
+        if let Some(matter) = ground {
+            lay(&mut app, matter, Vec2::ZERO, Vec2::splat(200.0));
+        }
+        app
+    }
+
+    fn walk_right(app: &mut App, frames: usize) -> Vec<f32> {
+        let player = player(app);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyD);
+        (0..frames).map(|_| step(app, player).x / FRAME).collect()
+    }
+
+    const WATER: PlayerFeels = PlayerFeels {
+        water: true,
+        ice: false,
+        lightning: false,
+        steam: false,
+    };
+    const ICE: PlayerFeels = PlayerFeels {
+        water: false,
+        ice: true,
+        lightning: false,
+        steam: false,
+    };
+
+    #[test]
+    fn a_player_who_feels_water_wades_and_walks_on_at_their_own_speed_also_a_new_one() {
+        let mut app = fight_on(None, WATER);
+        lay(&mut app, Matter::Water, Vec2::ZERO, Vec2::splat(40.0));
+        run_frames(&mut app, 1);
+        let own = Stats::default().speed;
+        let wading = walk_right(&mut app, 2);
+        assert!((wading[1] - own * SPEED_KEPT).abs() < 0.1, "{wading:?}");
+        let player = player(&mut app);
+        app.world_mut().get_mut::<Stats>(player).unwrap().speed = 2.0 * own;
+        let beyond = walk_right(&mut app, 5);
+        assert!((beyond[4] - 2.0 * own).abs() < 0.1, "{beyond:?}");
+    }
+
+    #[test]
+    fn a_player_who_feels_ice_is_held_where_water_freezes_and_slides_once_let_go() {
+        let mut app = fight_on(Some(Matter::Water), ICE);
+        let own = Stats::default().speed;
+        freeze_at(&mut app, Vec2::ZERO);
+        run_frames(&mut app, 1);
+        let held = walk_right(&mut app, (HELD_FOR / FRAME) as usize - 1);
+        assert!(held.iter().all(|speed| *speed == 0.0), "{held:?}");
+        let sliding = walk_right(&mut app, 6);
+        assert!(sliding[5] > 0.0 && sliding[5] < 0.7 * own, "{sliding:?}");
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::KeyD);
+        let player = player(&mut app);
+        let way = step(&mut app, player).x;
+        assert!(way > 0.5 * sliding[5] * FRAME, "{way}");
+    }
+
+    #[test]
+    fn water_and_ice_are_felt_each_for_itself() {
+        let own = Stats::default().speed;
+        let mut app = fight_on(Some(Matter::Water), ICE);
+        run_frames(&mut app, 1);
+        assert!((walk_right(&mut app, 2)[1] - own).abs() < 0.1);
+        let mut app = fight_on(Some(Matter::Water), WATER);
+        freeze_at(&mut app, Vec2::ZERO);
+        run_frames(&mut app, 1);
+        assert!((walk_right(&mut app, 2)[1] - own).abs() < 0.1);
+    }
+
+    #[test]
+    fn what_held_the_player_ends_with_the_fight() {
+        let mut app = fight_on(Some(Matter::Water), ICE);
+        freeze_at(&mut app, Vec2::ZERO);
+        run_frames(&mut app, 1);
+        let player = player(&mut app);
+        assert!(app.world().get::<Hindered>(player).is_some());
+        let mut next = app.world_mut().resource_mut::<NextState<Phase>>();
+        next.set(Phase::Break);
+        run_frames(&mut app, 1);
+        assert!(app.world().get::<Hindered>(player).is_none());
     }
 
     #[test]

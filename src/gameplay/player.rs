@@ -7,6 +7,7 @@ use super::{
     Phase, Step,
     arena::Level,
     combat::{Health, Killed, Radius},
+    enemy::Sliding,
     hud::HealthReadout,
 };
 use crate::screens::Screen;
@@ -29,7 +30,7 @@ impl Plugin for PlayerPlugin {
 }
 
 #[derive(Component)]
-#[require(Stats)]
+#[require(Stats, Pace)]
 pub struct Player;
 
 /// What the player's body can do besides taking hits. The default is what every run
@@ -52,6 +53,18 @@ impl Default for Stats {
     }
 }
 
+/// The velocity at which the player moved in this frame.
+#[derive(Component, Default)]
+pub struct Pace(pub Vec2);
+
+/// Keeps the player from walking at the full speed of their [`Stats`].
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub struct Hindered {
+    pub speed_kept: f32,
+    /// How much longer the player cannot walk at all, in seconds.
+    pub held_for: f32,
+}
+
 fn spawn_player(mut commands: Commands) {
     commands.spawn((
         DespawnOnExit(Screen::Gameplay),
@@ -66,12 +79,27 @@ fn move_player(
     level: Res<Level>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    player: Single<(&mut Transform, &Stats), With<Player>>,
+    player: Single<
+        (
+            &mut Transform,
+            &mut Pace,
+            &Stats,
+            Option<&Hindered>,
+            Option<&mut Sliding>,
+        ),
+        With<Player>,
+    >,
 ) {
-    let (mut at, stats) = player.into_inner();
-    let step = direction(&keys) * stats.speed * time.delta_secs();
+    let (mut at, mut pace, stats, hindered, sliding) = player.into_inner();
+    let speed = stats.speed * hindered.map_or(1.0, |it| it.speed_kept);
+    let own = direction(&keys) * speed;
+    let seconds = time.delta_secs();
     let from = at.translation.truncate();
-    let target = level.walk(from, from + step, RADIUS);
+    let target = match sliding {
+        Some(mut sliding) => sliding.slide(own, &level, from, RADIUS, seconds),
+        None => level.walk(from, from + own * seconds, RADIUS),
+    };
+    pace.0 = (target - from) / seconds.max(f32::EPSILON);
     at.translation = target.extend(at.translation.z);
 }
 

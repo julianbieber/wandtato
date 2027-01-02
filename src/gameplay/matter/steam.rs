@@ -5,7 +5,7 @@ use std::time::Duration;
 use bevy::{platform::collections::HashSet, prelude::*};
 
 use super::{
-    Grains, Matter,
+    Grains, Matter, PlayerFeels,
     lying::{cells_within, centre_of, distance_to_way},
 };
 use crate::gameplay::{
@@ -13,6 +13,7 @@ use crate::gameplay::{
     arena::Level,
     combat::{Hit, Radius},
     enemy::Enemy,
+    player::Player,
 };
 
 const BOILS_WITHIN: f32 = 5.0;
@@ -37,10 +38,16 @@ struct ScaldPause(Timer);
 fn hurt(
     time: Res<Time>,
     grains: Res<Grains>,
+    feels: Res<PlayerFeels>,
     mut enemies: Query<(Entity, &Transform, Option<&mut ScaldPause>), (With<Enemy>, With<Radius>)>,
+    mut players: Query<
+        (Entity, &Transform, Option<&mut ScaldPause>),
+        (With<Player>, Without<Enemy>),
+    >,
     mut commands: Commands,
 ) {
-    for (entity, at, scalded) in &mut enemies {
+    let players = players.iter_mut().filter(|_| feels.steam);
+    for (entity, at, scalded) in enemies.iter_mut().chain(players) {
         if let Some(mut scalded) = scalded
             && !scalded.0.tick(time.delta()).is_finished()
         {
@@ -181,7 +188,7 @@ mod tests {
         combat::{CombatPlugin, Health},
         enemy::{EnemyPlugin, Kind, enemy_of_kind},
         matter::{Glowing, Grain, MatterPlugin, lying::cell_at},
-        player::{Player, PlayerPlugin},
+        player::PlayerPlugin,
         projectile::{Projectile, ProjectilePlugin, release},
         spell::{Spell, next_cast},
         testing::{FRAME, count, playing, run_frames},
@@ -383,6 +390,26 @@ mod tests {
         }
         assert_eq!(lost(&app, beside), 0.0);
         assert_eq!(lost(&app, player), 0.0);
+    }
+
+    #[test]
+    fn steam_hurts_a_player_who_feels_it_at_the_pace_it_hurts_enemies() {
+        for feels in [true, false] {
+            let mut app = fight();
+            app.insert_resource(PlayerFeels {
+                steam: feels,
+                ..default()
+            });
+            let player = player(&mut app);
+            let grunt = spawn(&mut app, Kind::Grunt, Vec2::new(300.0, 0.0));
+            for at in [Vec2::ZERO, Vec2::new(300.0, 0.0)] {
+                steam_at(&mut app, at);
+            }
+            run_frames(&mut app, frames(2.0));
+            assert!(lost(&app, grunt) > 0.0);
+            let expected = if feels { lost(&app, grunt) } else { 0.0 };
+            assert_eq!(lost(&app, player), expected);
+        }
     }
 
     #[test]

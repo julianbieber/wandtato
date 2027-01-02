@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 use super::{
     combat::{Health, Hit},
+    matter::PlayerFeels,
     player::Player,
     waves::WAVES,
 };
@@ -14,6 +15,7 @@ use super::{
 const WAVE: &str = "WANDTATO_WAVE";
 const GOLD: &str = "WANDTATO_GOLD";
 const IMMORTAL: &str = "WANDTATO_IMMORTAL";
+const PLAYER_FEELS: &str = "WANDTATO_PLAYER_FEELS";
 const MOST_GOLD: u32 = 1_000_000;
 
 /// Reads the variables once, while the app is built. Panics with a message naming the
@@ -31,12 +33,24 @@ impl Plugin for DebugStartPlugin {
     }
 }
 
+/// Lets the surfaces that `WANDTATO_PLAYER_FEELS` names affect the player, and reads no other
+/// variable. Panics with a message naming it if its value makes no sense.
+pub fn let_player_feel(app: &mut App) {
+    if cfg!(debug_assertions) {
+        match player_feels(env::var_os(PLAYER_FEELS)) {
+            Ok(feels) => app.insert_resource(feels),
+            Err(message) => panic!("{message}"),
+        };
+    }
+}
+
 /// What every run starts with. The default is an ordinary run.
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct DebugStart {
     pub wave: u32,
     pub gold: u32,
     immortal: bool,
+    player_feels: PlayerFeels,
 }
 
 impl Default for DebugStart {
@@ -45,6 +59,7 @@ impl Default for DebugStart {
             wave: 1,
             gold: 0,
             immortal: false,
+            player_feels: PlayerFeels::default(),
         }
     }
 }
@@ -69,12 +84,45 @@ impl DebugStart {
             wave: number(WAVE, 1..=WAVES, ordinary.wave)?,
             gold: number(GOLD, 0..=MOST_GOLD, ordinary.gold)?,
             immortal: number(IMMORTAL, 0..=1, 0)? == 1,
+            player_feels: player_feels(variable(PLAYER_FEELS))?,
         })
     }
 }
 
+fn player_feels(value: Option<OsString>) -> Result<PlayerFeels, String> {
+    let Some(value) = value else {
+        return Ok(PlayerFeels::default());
+    };
+    value.to_str().and_then(surfaces).ok_or_else(|| {
+        format!(
+            "{PLAYER_FEELS} must be all, none, or some of water,ice,lightning,steam with commas \
+             between them, not {value:?}"
+        )
+    })
+}
+
+fn surfaces(names: &str) -> Option<PlayerFeels> {
+    let mut feels = PlayerFeels::default();
+    let names = match names {
+        "none" => return Some(feels),
+        "all" => "water,ice,lightning,steam",
+        names => names,
+    };
+    for name in names.split(',') {
+        match name {
+            "water" => feels.water = true,
+            "ice" => feels.ice = true,
+            "lightning" => feels.lightning = true,
+            "steam" => feels.steam = true,
+            _ => return None,
+        }
+    }
+    Some(feels)
+}
+
 fn apply(start: DebugStart, app: &mut App) {
-    app.insert_resource(start);
+    app.insert_resource(start)
+        .insert_resource(start.player_feels);
     if start.immortal {
         app.add_observer(give_back_health);
     }
@@ -185,11 +233,30 @@ mod tests {
     }
 
     #[test]
+    fn the_player_feels_the_surfaces_that_are_named() {
+        let feels = |value| {
+            let feels = read(&[(PLAYER_FEELS, value)]).unwrap().player_feels;
+            [feels.water, feels.ice, feels.lightning, feels.steam]
+        };
+        assert_eq!(feels("none"), [false; 4]);
+        assert_eq!(feels("all"), [true; 4]);
+        assert_eq!(feels("water"), [true, false, false, false]);
+        assert_eq!(feels("steam,ice"), [false, true, false, true]);
+        assert_eq!(feels("lightning"), [false, false, true, false]);
+        let app = run(&[(PLAYER_FEELS, "ice,water")]);
+        assert_eq!(
+            *app.world().resource::<PlayerFeels>(),
+            read(&[(PLAYER_FEELS, "water,ice")]).unwrap().player_feels
+        );
+    }
+
+    #[test]
     fn a_value_that_makes_no_sense_is_refused_with_the_name_of_its_variable() {
         for (name, values) in [
             (WAVE, ["", "0", "11", "-1", "ten"]),
             (GOLD, ["", "-5", "1.5", "lots", "4294967295"]),
             (IMMORTAL, ["", "2", "-1", "yes", "true"]),
+            (PLAYER_FEELS, ["", "1", "fire", "water ice", "water,"]),
         ] {
             for value in values {
                 let message = read(&[(name, value)]).unwrap_err();
