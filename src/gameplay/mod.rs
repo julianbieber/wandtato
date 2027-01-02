@@ -22,6 +22,7 @@ mod looks;
 mod map;
 mod matter;
 mod maze;
+mod meadow;
 mod menus;
 mod obstacle;
 mod player;
@@ -76,7 +77,7 @@ impl Plugin for GameplayPlugin {
             light::LightPlugin,
             dread::DreadPlugin,
             looks::LooksPlugin,
-            matter::MatterPlugin,
+            matter::MatterLooksPlugin,
             obstacle::ObstaclePlugin,
         ))
         .add_systems(OnEnter(Screen::Gameplay), listen_for_escape);
@@ -127,6 +128,7 @@ fn add_rules(app: &mut App) {
         enemy::EnemyPlugin,
         gold::GoldPlugin,
         levels::open_levels,
+        matter::MatterPlugin,
         player::PlayerPlugin,
         projectile::ProjectilePlugin,
         shop::ShopPlugin,

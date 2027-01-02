@@ -15,7 +15,7 @@ const SHADOW: f32 = 0.45;
 
 struct Look {
     corner: vec4<f32>,
-    colors: array<vec4<f32>, 5>,
+    colors: array<vec4<f32>, 8>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var grains: texture_2d<u32>;

@@ -1,6 +1,8 @@
 //! Shows loose matter: what lies near the camera as part of the ground, what flies below the
 //! bodies, and what glows above the darkness.
 
+use std::f32::consts::TAU;
+
 use bevy::{
     asset::{AssetEventSystems, AssetPath, RenderAssetUsages, embedded_asset, embedded_path},
     camera::visibility::NoFrustumCulling,
@@ -21,7 +23,7 @@ use crate::{
     gameplay::{
         combat::Radius,
         enemy::Enemy,
-        light::{Lights, LitMaterial, REACHES, lit_material},
+        light::{GlowTime, Lights, LitMaterial, REACHES, lit_material},
         player::Player,
     },
     screens::Screen,
@@ -42,6 +44,14 @@ const LONGEST_STREAK: f32 = 9.0;
 const NEARER_PER_HEIGHT: f32 = 0.02;
 const NEAREST: f32 = 1.9;
 
+const FLAME_HEIGHT: f32 = 13.0;
+const FLAME_WIDTH: f32 = 3.4;
+const FLAME_TIP: f32 = 0.25;
+const FLAME_SWAY: f32 = 2.5;
+const FLAME_HEART: f32 = 0.5;
+
+const FLAME: Vec3 = Vec3::new(1.0, 0.24, 0.02);
+const FLAME_CORE: Vec3 = Vec3::new(1.0, 0.72, 0.2);
 const WHITE_HOT: Vec3 = Vec3::new(1.0, 0.72, 0.28);
 const RED_HOT: Vec3 = Vec3::new(1.0, 0.2, 0.02);
 const DARK_RED: Vec3 = Vec3::new(0.28, 0.02, 0.0);
@@ -329,6 +339,7 @@ fn draw_lying(
 fn draw_flying(
     eye: Eye,
     grains: Res<Grains>,
+    time: Res<GlowTime>,
     bodies: Query<(&Transform, &Radius), Or<(With<Player>, With<Enemy>)>>,
     flying_picture: Single<&Mesh2d, With<FlyingPicture>>,
     glowing_picture: Single<&Mesh2d, (With<GlowingPicture>, Without<FlyingPicture>)>,
@@ -351,11 +362,15 @@ fn draw_flying(
         let quad = Quad::flying(flying);
         let color = color * shade_of(flying.grain.shade);
         dull.add(&quad, color.to_vec3().extend(1.0));
-        if flying.grain.matter == Matter::Ember && !is_covered(flying.at) {
+        if flying.grain.matter.glows_for().is_some() && !is_covered(flying.at) {
             bright.add(&quad, glow(flying.heat));
         }
     }
-    for ember in &grains.glowing {
+    for ember in grains
+        .glowing
+        .iter()
+        .filter(|it| it.matter == Matter::Ember)
+    {
         let at = centre_of(ember.cell);
         let is_on_top = || {
             let top = grains.lying.column(ember.cell).top();
@@ -364,6 +379,14 @@ fn draw_flying(
         if view.contains(at) && is_on_top() && !is_covered(at) {
             bright.add(&Quad::lying(at), glow(ember.heat));
         }
+    }
+    let mut flames: Vec<(Vec2, f32)> = grains
+        .burning()
+        .filter(|(at, _)| view.contains(*at))
+        .collect();
+    flames.sort_by(|(a, _), (b, _)| b.y.total_cmp(&a.y));
+    for (at, heat) in flames {
+        bright.add_flame(at, heat, time.seconds);
     }
     let pictures = [(&flying_picture.0, dull), (&glowing_picture.0, bright)];
     for ((picture, quads), was_empty) in pictures.into_iter().zip(&mut *was_empty) {
@@ -445,6 +468,27 @@ impl Quads {
         ] {
             self.corners.push(corner.extend(0.0).to_array());
             self.colors.push(color.to_array());
+        }
+    }
+
+    fn add_flame(&mut self, at: Vec2, heat: f32, seconds: f32) {
+        let phase = (at.dot(Vec2::new(12.9898, 78.233)).sin() * 43758.547).fract() * TAU;
+        let beat = 0.5 + 0.5 * (seconds * 13.0 + phase).sin();
+        let size = heat.clamp(0.0, 1.0).sqrt();
+        let height = FLAME_HEIGHT * size * (0.45 + 0.55 * beat);
+        let sway = Vec2::X * FLAME_SWAY * (seconds * 7.0 + 2.0 * phase).sin();
+        for (share, color, opacity) in [(1.0, FLAME, 0.75), (FLAME_HEART, FLAME_CORE, 0.9)] {
+            let foot = Vec2::X * FLAME_WIDTH / 2.0 * (0.5 + 0.5 * share);
+            let tip = at + (Vec2::Y * height + sway) * share;
+            for corner in [
+                at - foot,
+                at + foot,
+                tip + foot * FLAME_TIP,
+                tip - foot * FLAME_TIP,
+            ] {
+                self.corners.push(corner.extend(0.0).to_array());
+                self.colors.push(color.extend(opacity).to_array());
+            }
         }
     }
 

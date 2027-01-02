@@ -35,6 +35,7 @@ pub struct Lying {
     chunks: HashMap<IVec2, Box<[Column]>>,
     oldest_first: VecDeque<IVec2>,
     count: usize,
+    grass: usize,
     disturbed: VecDeque<IVec2>,
     changed: Changes,
 }
@@ -76,11 +77,39 @@ impl Column {
     pub fn top(&self) -> Option<Grain> {
         self.grains.iter().flatten().last().copied()
     }
+
+    /// Whether fire burns here that nothing smothers.
+    pub fn is_aflame(&self) -> bool {
+        self.matter_in_the_open() == Some(Matter::Fire)
+    }
+
+    /// Whether what lies here in the open can set other grains alight.
+    pub fn is_hot(&self) -> bool {
+        self.matter_in_the_open()
+            .is_some_and(|matter| matter.glows_for().is_some())
+    }
+
+    fn matter_in_the_open(&self) -> Option<Matter> {
+        let grain = self.grains[self.place_in_the_open()?]?;
+        Some(grain.matter)
+    }
+
+    fn place_in_the_open(&self) -> Option<usize> {
+        self.grains
+            .iter()
+            .rposition(|grain| grain.is_some_and(|it| !it.matter.lets_fire_through()))
+    }
 }
 
 impl Lying {
+    #[cfg(test)]
     pub fn count(&self) -> usize {
         self.count
+    }
+
+    /// How many grains [`Lying::remove_oldest`] can take away: all but the grass.
+    pub fn removable(&self) -> usize {
+        self.count - self.grass
     }
 
     #[cfg(test)]
@@ -153,18 +182,42 @@ impl Lying {
         })
     }
 
-    pub fn turn_to_ash(&mut self, cell: IVec2) {
-        let ember = self
+    /// Lays `grain` on top of what lies in `cell`, if there is room, without letting it roll.
+    pub fn grow(&mut self, grain: Grain, cell: IVec2) {
+        self.put(grain, cell);
+    }
+
+    /// Sets the grain alight that lies in the open in `cell`. Returns how hot it then
+    /// is, or `None` if nothing there can burn.
+    pub fn ignite(&mut self, cell: IVec2) -> Option<f32> {
+        let column = self.column(cell);
+        let place = column.place_in_the_open()?;
+        let matter = column.grains[place]?.matter;
+        let heat = matter.traits().fuel?;
+        if let Some(grain) = &mut self.column_mut(cell).grains[place] {
+            grain.matter = Matter::Fire;
+        }
+        if matter == Matter::Grass {
+            self.grass -= 1;
+            self.oldest_first.push_back(cell);
+        }
+        Some(heat)
+    }
+
+    /// Ends the glow of a grain of `matter` in `cell`.
+    pub fn turn_to_ash(&mut self, cell: IVec2, matter: Matter) {
+        let glowing = self
             .column_mut(cell)
             .grains
             .iter_mut()
             .flatten()
-            .find(|grain| grain.matter == Matter::Ember);
-        if let Some(ember) = ember {
-            ember.matter = Matter::Ash;
+            .find(|grain| grain.matter == matter);
+        if let Some(glowing) = glowing {
+            glowing.matter = Matter::Ash;
         }
     }
 
+    /// Takes away the grain that has lain longest. Grass stays.
     pub fn remove_oldest(&mut self) {
         while let Some(cell) = self.oldest_first.pop_front() {
             let column = self.column_mut(cell);
@@ -172,8 +225,15 @@ impl Lying {
                 column.left -= 1;
                 continue;
             }
-            column.grains[0] = None;
-            column.grains.rotate_left(1);
+            let oldest = column
+                .grains
+                .iter()
+                .position(|grain| grain.is_some_and(|it| it.matter != Matter::Grass));
+            let Some(oldest) = oldest else {
+                continue;
+            };
+            column.grains[oldest] = None;
+            column.grains[oldest..].rotate_left(1);
             self.count -= 1;
             self.disturbed.push_back(cell);
             return;
@@ -186,7 +246,11 @@ impl Lying {
         let top = self.column(cell).height().checked_sub(1)?;
         let column = self.column_mut(cell);
         let grain = column.grains[top].take();
-        column.left += 1;
+        if grain.is_some_and(|it| it.matter == Matter::Grass) {
+            self.grass -= 1;
+        } else {
+            column.left += 1;
+        }
         self.count -= 1;
         self.disturbed.push_back(cell);
         if self.oldest_first.len() > self.count + MOST_LEFT {
@@ -244,6 +308,7 @@ impl Lying {
         self.changed = Changes::Everywhere;
         self.oldest_first.clear();
         self.count = 0;
+        self.grass = 0;
         self.disturbed.clear();
     }
 
@@ -255,8 +320,12 @@ impl Lying {
             .find(|place| place.is_none());
         if let Some(free) = free {
             *free = Some(grain);
-            self.oldest_first.push_back(cell);
             self.count += 1;
+            if grain.matter == Matter::Grass {
+                self.grass += 1;
+            } else {
+                self.oldest_first.push_back(cell);
+            }
         }
     }
 

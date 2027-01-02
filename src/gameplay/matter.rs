@@ -1,9 +1,11 @@
 //! Loose matter: small grains that are thrown about, slide, come to rest and pile up on
-//! the ground until the fight ends or something stirs them again. Changes nothing about how
-//! a fight goes.
+//! the ground until the fight ends or something stirs them again. Some kinds burn, and fire
+//! hurts bodies.
 
 mod drawing;
+mod fire;
 mod lying;
+mod shining;
 mod stirring;
 mod throwing;
 
@@ -11,7 +13,7 @@ use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
-use super::{Phase, Step, arena::Level};
+use super::{Phase, Step, arena::Level, levels::open_level, meadow::Meadow};
 use lying::Lying;
 
 const MOST_IN_THE_AIR: usize = 10_000;
@@ -22,7 +24,8 @@ const LEAST_HOP: f32 = 25.0;
 const KEPT_ON_TOUCHDOWN: f32 = 0.75;
 const KEPT_ON_BOUNCE: f32 = 0.55;
 const SLOWEST: f32 = 6.0;
-const COOLING_TIME: f32 = 4.0;
+const EMBERS_GLOW_FOR: f32 = 4.0;
+const FIRE_BURNS_FOR: f32 = 3.0;
 const COOLEST_THROWN: f32 = 0.35;
 const MOST_CHECKED_FOR_SLIDING: usize = 1500;
 const MOST_SLIDING_AROUND_A_CELL: usize = 9;
@@ -31,17 +34,46 @@ const SLIDING_SPEED: f32 = 30.0;
 const CLOD_SIZE: f32 = 4.0;
 const LOOSENESS: f32 = 0.13;
 
-/// Throws matter where bodies are hit and killed, shots explode and shots end at a
-/// wall, and stirs what lies where shots explode, bodies walk and shots fly low. Needs a
-/// renderer and [`LightPlugin`].
-///
-/// [`LightPlugin`]: super::light::LightPlugin
+/// Throws matter where bodies are hit and killed, shots explode and shots end, and stirs
+/// what lies where shots explode, bodies walk and shots fly low. Grows the grass of every
+/// level, lets fire spread and hurts who stands in it.
 pub struct MatterPlugin;
 
 impl Plugin for MatterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((move_grains, throwing::listen, stirring::stir, drawing::draw));
+        app.add_plugins((
+            move_grains,
+            grow_grass,
+            throwing::listen,
+            stirring::stir,
+            fire::burn,
+        ));
     }
+}
+
+/// Shows matter and lets fire shine. Needs [`MatterPlugin`], a renderer and
+/// [`LightPlugin`].
+///
+/// [`LightPlugin`]: super::light::LightPlugin
+pub struct MatterLooksPlugin;
+
+impl Plugin for MatterLooksPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((drawing::draw, shining::shine));
+    }
+}
+
+fn grow_grass(app: &mut App) {
+    app.add_systems(
+        OnEnter(Phase::Fighting),
+        (|level: Res<Level>, mut grains: ResMut<Grains>| {
+            grains.clear();
+            for meadow in level.meadows() {
+                grains.grow(meadow, &level);
+            }
+        })
+        .after(open_level),
+    );
 }
 
 fn move_grains(app: &mut App) {
@@ -65,6 +97,9 @@ enum Matter {
     Ash,
     Earth,
     Chip,
+    Slime,
+    Grass,
+    Fire,
 }
 
 struct Traits {
@@ -74,10 +109,33 @@ struct Traits {
     spring: f32,
     steepest: usize,
     clod: usize,
+    fuel: Option<f32>,
+    clings: bool,
 }
 
 impl Matter {
-    const ALL: [Self; 5] = [Self::Blood, Self::Ember, Self::Ash, Self::Earth, Self::Chip];
+    const ALL: [Self; 8] = [
+        Self::Blood,
+        Self::Ember,
+        Self::Ash,
+        Self::Earth,
+        Self::Chip,
+        Self::Slime,
+        Self::Grass,
+        Self::Fire,
+    ];
+
+    fn glows_for(self) -> Option<f32> {
+        match self {
+            Self::Ember => Some(EMBERS_GLOW_FOR),
+            Self::Fire => Some(FIRE_BURNS_FOR),
+            _ => None,
+        }
+    }
+
+    fn lets_fire_through(self) -> bool {
+        matches!(self, Self::Ash | Self::Blood)
+    }
 
     fn traits(self) -> Traits {
         match self {
@@ -88,6 +146,8 @@ impl Matter {
                 spring: 0.0,
                 steepest: 1,
                 clod: 6,
+                fuel: None,
+                clings: false,
             },
             Self::Ember | Self::Ash => Traits {
                 color: Srgba::rgb(0.2, 0.19, 0.19),
@@ -96,6 +156,8 @@ impl Matter {
                 spring: 0.35,
                 steepest: 1,
                 clod: 1,
+                fuel: None,
+                clings: false,
             },
             Self::Earth => Traits {
                 color: Srgba::rgb(0.6, 0.45, 0.3),
@@ -104,6 +166,8 @@ impl Matter {
                 spring: 0.15,
                 steepest: 2,
                 clod: 14,
+                fuel: None,
+                clings: false,
             },
             Self::Chip => Traits {
                 color: Srgba::rgb(0.68, 0.67, 0.66),
@@ -112,6 +176,38 @@ impl Matter {
                 spring: 0.5,
                 steepest: 3,
                 clod: 1,
+                fuel: None,
+                clings: false,
+            },
+            Self::Slime => Traits {
+                color: Srgba::rgb(0.56, 0.38, 0.72),
+                weight: 1.2,
+                grip: 480.0,
+                spring: 0.0,
+                steepest: 1,
+                clod: 5,
+                fuel: Some(1.0),
+                clings: true,
+            },
+            Self::Grass => Traits {
+                color: Srgba::rgb(0.66, 0.58, 0.32),
+                weight: 0.5,
+                grip: 300.0,
+                spring: 0.0,
+                steepest: 2,
+                clod: 4,
+                fuel: Some(0.5),
+                clings: true,
+            },
+            Self::Fire => Traits {
+                color: Srgba::rgb(1.0, 0.45, 0.08),
+                weight: 0.6,
+                grip: 300.0,
+                spring: 0.0,
+                steepest: 1,
+                clod: 3,
+                fuel: None,
+                clings: true,
             },
         }
     }
@@ -173,9 +269,11 @@ impl Flying {
     }
 
     fn cool(&mut self, seconds: f32) {
-        self.heat -= seconds / COOLING_TIME;
-        if self.grain.matter == Matter::Ember && self.heat <= 0.0 {
-            self.grain.matter = Matter::Ash;
+        if let Some(glows_for) = self.grain.matter.glows_for() {
+            self.heat -= seconds / glows_for;
+            if self.heat <= 0.0 {
+                self.grain.matter = Matter::Ash;
+            }
         }
     }
 
@@ -186,6 +284,7 @@ impl Flying {
 
 struct Glowing {
     cell: IVec2,
+    matter: Matter,
     heat: f32,
 }
 
@@ -201,7 +300,7 @@ struct Throw {
 }
 
 #[derive(Resource, Default)]
-struct Grains {
+pub struct Grains {
     flying: Vec<Flying>,
     glowing: Vec<Glowing>,
     lying: Lying,
@@ -255,24 +354,26 @@ impl Grains {
                 return true;
             }
             let cell = lying.rest(flying.grain, flying.at, heading, level);
-            if flying.grain.matter == Matter::Ember
+            let matter = flying.grain.matter;
+            if matter.glows_for().is_some()
                 && let Some(cell) = cell
             {
                 let heat = flying.heat;
-                glowing.push(Glowing { cell, heat });
+                glowing.push(Glowing { cell, matter, heat });
             }
             false
         });
-        glowing.retain_mut(|ember| {
-            ember.heat -= seconds / COOLING_TIME;
-            if ember.heat <= 0.0 {
-                lying.turn_to_ash(ember.cell);
+        glowing.retain_mut(|it| {
+            it.heat -= seconds / it.matter.glows_for().unwrap_or(f32::EPSILON);
+            if it.heat <= 0.0 {
+                lying.turn_to_ash(it.cell, it.matter);
             }
-            ember.heat > 0.0
+            it.heat > 0.0
         });
-        while lying.count() > MOST_AT_REST {
+        while lying.removable() > MOST_AT_REST {
             lying.remove_oldest();
         }
+        self.spread_fire(seconds);
         self.slide_apart(level);
     }
 
@@ -307,10 +408,7 @@ impl Grains {
             return;
         };
         let (velocity, rise) = push(grain.matter, &mut self.dice);
-        let heat = match grain.matter {
-            Matter::Ember => self.stop_glowing(cell),
-            _ => 0.0,
-        };
+        let heat = self.stop_glowing(cell, grain.matter);
         self.flying.push(Flying {
             grain,
             at,
@@ -321,9 +419,29 @@ impl Grains {
         });
     }
 
-    fn stop_glowing(&mut self, cell: IVec2) -> f32 {
-        let ember = self.glowing.iter().position(|ember| ember.cell == cell);
-        ember.map_or(0.0, |index| self.glowing.swap_remove(index).heat)
+    fn stop_glowing(&mut self, cell: IVec2, matter: Matter) -> f32 {
+        if matter.glows_for().is_none() {
+            return 0.0;
+        }
+        let mut glowing = self.glowing.iter();
+        glowing
+            .position(|it| it.cell == cell && it.matter == matter)
+            .map_or(0.0, |index| self.glowing.swap_remove(index).heat)
+    }
+
+    fn grow(&mut self, meadow: &Meadow, level: &Level) {
+        let is_all_open = level.has_room(meadow.at, meadow.radius);
+        for (cell, off) in lying::cells_within(meadow.at, meadow.radius) {
+            if self.dice.between(0.0, 1.0) < meadow.density(off)
+                && (is_all_open || level.has_room(lying::centre_of(cell), lying::CELL))
+            {
+                let grass = Grain {
+                    matter: Matter::Grass,
+                    shade: self.dice.byte(),
+                };
+                self.lying.grow(grass, cell);
+            }
+        }
     }
 
     fn clear(&mut self) {
@@ -628,7 +746,7 @@ mod tests {
         }
         assert!(!grains.glowing.is_empty());
         assert!(lie(&grains, Matter::Ember));
-        for _ in 0..(COOLING_TIME / FRAME) as usize {
+        for _ in 0..(EMBERS_GLOW_FOR / FRAME) as usize {
             grains.pass(FRAME, &Level::default());
         }
         assert!(grains.glowing.is_empty());
