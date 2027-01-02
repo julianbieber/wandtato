@@ -122,6 +122,7 @@ fn blow_up(
             },
         );
     }
+    grains.blow_away(&level, at.translation.truncate(), blast);
 }
 
 fn chip_edge(
