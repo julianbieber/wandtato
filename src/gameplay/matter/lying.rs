@@ -94,6 +94,11 @@ impl Column {
         self.top().is_some_and(|it| it.matter == Matter::Ice)
     }
 
+    /// Whether water or ice lies here in the open.
+    pub fn is_wet_or_icy(&self) -> bool {
+        self.is_wet() || self.is_icy()
+    }
+
     /// Whether fire burns here that nothing smothers.
     pub fn is_aflame(&self) -> bool {
         self.matter_in_the_open() == Some(Matter::Fire)
@@ -232,6 +237,34 @@ impl Lying {
         if let Some(glowing) = glowing {
             glowing.matter = Matter::Ash;
         }
+    }
+
+    /// Turns all that glows or could burn in `cell` to ash.
+    pub fn spoil(&mut self, cell: IVec2) {
+        let can_burn = |grain: &Grain| {
+            grain.matter.traits().fuel.is_some() || grain.matter.glows_for().is_some()
+        };
+        if !self.column(cell).grains.iter().flatten().any(can_burn) {
+            return;
+        }
+        let mut grass = 0;
+        let grains = self.column_mut(cell).grains.iter_mut().flatten();
+        for grain in grains.filter(|grain| can_burn(grain)) {
+            grass += usize::from(grain.matter == Matter::Grass);
+            grain.matter = Matter::Ash;
+        }
+        self.grass -= grass;
+        self.oldest_first.extend(std::iter::repeat_n(cell, grass));
+    }
+
+    /// Takes the water and ice out of `cell`. Returns how many grains it was.
+    pub fn take_water(&mut self, cell: IVec2) -> usize {
+        let mut taken = 0;
+        while self.column(cell).is_wet_or_icy() {
+            self.lift(cell);
+            taken += 1;
+        }
+        taken
     }
 
     /// Makes every grain of `from` in `cell` one of `to`.

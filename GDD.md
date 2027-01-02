@@ -48,7 +48,8 @@ embers fall right beside the player: a flask that bursts there spills beyond wha
 A Water flask lays a puddle between the player and a crowd or cuts a gap into a fire. It
 bursts where it hits, beside the player too. A Frost shard springs the puddle as a trap: shot
 after a flask it stops the crowd that wades in it. Lightning makes the puddle a weapon: one
-bolt hurts the whole crowd in it. Grunts, runners and spitters are light: a
+bolt hurts the whole crowd in it. A Bomb or a Fire trail turns it to steam, which scalds the
+crowd and keeps spitters from spitting. Grunts, runners and spitters are light: a
 Gust takes them along and flies on. Brutes and the boss stand firm and stop it.
 
 ## Controls
@@ -108,9 +109,9 @@ thinly there that each body can still be seen. Nothing sets the ground alight by
 Water comes only from a Water flask and is blue in any light, so that it is told apart from
 oil, slime and the ground. It always lies on top: whatever falls into it sinks. So it puts out
 what burns where it lands, no fuel in it catches fire, and fire does not get across. It stays
-until the wave ends or a blast or a Gust moves it. Enemies of every kind walk at half their
-speed in it, the boss too, but his charge is as fast as ever, so that the red lane holds true.
-The player is not slowed.
+until the wave ends, a Gust moves it or something hot turns it to steam. Enemies of every kind
+walk at half their speed in it, the boss too, but his charge is as fast as ever, so that the
+red lane holds true. The player is not slowed.
 
 A Frost shard turns water to ice: the puddle it starts in, flies over or ends in, all of it
 unless it is very large. It leaves a cold spot where it ends, which freezes once more half a
@@ -118,8 +119,8 @@ second later, so a flask thrown together with it is caught too. Whoever stands i
 when it freezes is held for 2 seconds, all but the boss. After that, and whoever walks onto the
 ice later, enemies get going, turn and stop only slowly on it, the boss too while he walks; his
 charge and its warning are as ever. The player is neither held nor slides. Ice is pale blue.
-It lies on top as water does, thaws to water after about 5 seconds, and at once where fire or
-an ember reaches it, which goes out.
+It lies on top as water does, thaws to water after about 5 seconds, or turns to steam where
+something hot meets it.
 
 Lightning runs through water. Where it starts in a puddle, flies over one or hits an enemy that
 stands in one, every enemy in the same connected water takes its damage, the boss too, and
@@ -127,6 +128,14 @@ whoever it hits takes that of the hit as well. It flies on, and shocks each pudd
 Where it ends, its charge stays for half a second, so a flask thrown together with it is still
 in time. Ice does not conduct, and the player is never hurt. The shock is seen as bright
 strands that fork through the puddle from where it was struck, and lights up what is around.
+
+Water and ice turn to steam where fire or an ember touches them, and wherever an explosion
+reaches them. The water close around is used up, the fire there goes out, and whatever could
+burn there is ash, so that a gap in a fire stays a gap. The steam stays where it rose and clears
+after 5 seconds. Every enemy in it, the boss too, loses 5 health every half second, shown like
+any other hit. The player is not hurt. Spitters hold their fire while there is steam between
+them and the player or around either, so the player can hide in it. Wands aim through it as
+ever. It is drawn as soft pale puffs beneath the bodies, and is as dark as the night around it.
 
 ## Audio
 

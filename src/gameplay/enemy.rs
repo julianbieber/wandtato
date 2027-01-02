@@ -10,6 +10,7 @@ use super::{
     bolt::{self, bolt},
     boss::Boss,
     combat::{Health, Hit, Killed, Radius, touching},
+    matter::Grains,
     player::Player,
     ways::{Ways, find_ways, keep_ways},
 };
@@ -30,7 +31,8 @@ pub struct EnemyPlugin;
 impl Plugin for EnemyPlugin {
     fn build(&self, app: &mut App) {
         keep_ways(app);
-        app.add_observer(remove_killed)
+        app.init_resource::<Grains>()
+            .add_observer(remove_killed)
             .add_observer(arm_spitter)
             .add_systems(
                 Update,
@@ -375,6 +377,7 @@ fn shove_apart(bodies: &mut [Body], player: Vec2) {
 fn spit(
     time: Res<Time>,
     level: Res<Level>,
+    grains: Res<Grains>,
     player: Single<&Transform, With<Player>>,
     mut spitters: Query<(&Transform, &Enemy, &mut Spitter), Without<Asleep>>,
     mut commands: Commands,
@@ -384,7 +387,11 @@ fn spit(
         let from = transform.translation.truncate();
         pause.0.tick(time.delta());
         let is_in_range = from.distance(target) <= SPIT_RANGE;
-        if pause.0.is_finished() && is_in_range && can_be_spat_at(&level, target, from) {
+        if pause.0.is_finished()
+            && is_in_range
+            && can_be_spat_at(&level, target, from)
+            && !grains.is_hidden_by_steam(from, target)
+        {
             pause.0.reset();
             commands.spawn(bolt(enemy.damage, from, target));
         }

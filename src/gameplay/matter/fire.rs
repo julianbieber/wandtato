@@ -90,22 +90,25 @@ impl Grains {
 
     pub(super) fn spread_fire(&mut self, seconds: f32) {
         let chance = 1.0 - (-TRIES_PER_SECOND * seconds).exp();
+        let mut boiling = Vec::new();
         for index in 0..self.glowing.len() {
             if self.dice.between(0.0, 1.0) > chance {
                 continue;
             }
             let cell = self.glowing[index].cell;
             if self.lying.column(cell).is_hot() {
-                let near = centre_of(cell) + self.dice.in_circle() * CATCHES_WITHIN;
-                self.ignite(cell_at(near));
+                let near = cell_at(centre_of(cell) + self.dice.in_circle() * CATCHES_WITHIN);
+                if self.lying.column(near).is_wet_or_icy() {
+                    boiling.push(near);
+                } else {
+                    self.ignite(near);
+                }
             }
         }
+        self.boil_around(&boiling);
     }
 
     fn ignite(&mut self, cell: IVec2) {
-        if self.lying.column(cell).is_icy() {
-            self.lying.turn(cell, Matter::Ice, Matter::Water);
-        }
         if let Some(heat) = self.lying.ignite(cell) {
             self.glowing.push(Glowing {
                 cell,
