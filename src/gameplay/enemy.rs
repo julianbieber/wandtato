@@ -173,7 +173,7 @@ impl Kind {
             },
             Kind::Boss => Traits {
                 speed: 0.5,
-                health: 12.0,
+                health: 16.6,
                 damage: 2.0,
                 radius: 48.0,
                 color: Color::srgb(0.56, 0.47, 0.45),

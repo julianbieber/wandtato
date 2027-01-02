@@ -125,8 +125,8 @@ fn difficulty(wave: u32) -> Difficulty {
     let harder = wave - 1;
     let growth = harder as f32;
     Difficulty {
-        enemies: 33 + 5 * harder,
-        grunt_health: 20.0 + 5.0 * growth,
+        enemies: 33 + 4 * harder,
+        grunt_health: 20.0 + 3.0 * growth,
         grunt: Enemy {
             speed: 90.0 + 5.0 * growth,
             damage: 10.0 + growth,
