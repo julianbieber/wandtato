@@ -9,7 +9,7 @@ use bevy::{
     ui_widgets::Activate,
 };
 
-use super::{Pause, Phase, tally::summary};
+use super::{Pause, Phase, boss::BossKilled, tally::summary};
 use crate::{
     screens::Screen,
     theme::{button, heading},
@@ -44,8 +44,16 @@ fn show_pause(mut commands: Commands) {
     });
 }
 
-fn show_won(mut commands: Commands) {
-    commands.spawn_scene(run_over(Phase::Won, "You survived every wave"));
+fn show_won(boss_killed: Res<BossKilled>, mut commands: Commands) {
+    commands.spawn_scene(run_over(Phase::Won, won_title(*boss_killed)));
+}
+
+fn won_title(boss_killed: BossKilled) -> &'static str {
+    if boss_killed.0 {
+        "You killed the boss"
+    } else {
+        "You survived every wave"
+    }
 }
 
 fn show_lost(mut commands: Commands) {
@@ -115,6 +123,12 @@ mod tests {
         player::{Player, PlayerPlugin},
         testing::{playing, run_frames},
     };
+
+    #[test]
+    fn killing_the_boss_and_surviving_him_are_told_apart() {
+        assert_eq!(won_title(BossKilled(true)), "You killed the boss");
+        assert_eq!(won_title(BossKilled(false)), "You survived every wave");
+    }
 
     #[test]
     fn restarting_a_lost_run_starts_a_fresh_fight() {

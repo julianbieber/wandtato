@@ -24,10 +24,17 @@ pub struct BossPlugin;
 
 impl Plugin for BossPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(win_run)
+        app.init_resource::<BossKilled>()
+            .add_observer(win_run)
+            .add_systems(OnEnter(Phase::Fighting), forget_kill)
             .add_systems(Update, stalk.in_set(Step::Move).before(KeepApart));
     }
 }
+
+/// Whether the boss was killed in the fight that is going on, or in the last one once it is
+/// over.
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct BossKilled(pub bool);
 
 /// Walks straight towards the player, so he needs a level in which nothing stands in his
 /// way.
@@ -127,13 +134,22 @@ fn stalk(
     }
 }
 
+fn forget_kill(mut boss_killed: ResMut<BossKilled>) {
+    boss_killed.0 = false;
+}
+
 fn win_run(
     killed: On<Killed>,
     bosses: Query<(), With<Boss>>,
     player: Single<&Health, With<Player>>,
+    mut boss_killed: ResMut<BossKilled>,
     mut next: ResMut<NextState<Phase>>,
 ) {
-    if bosses.contains(killed.entity) && player.current > 0.0 {
+    if !bosses.contains(killed.entity) {
+        return;
+    }
+    boss_killed.0 = true;
+    if player.current > 0.0 {
         next.set(Phase::Won);
     }
 }
@@ -316,6 +332,10 @@ mod tests {
         run_frames(app, 1);
     }
 
+    fn is_killed(app: &App) -> bool {
+        app.world().resource::<BossKilled>().0
+    }
+
     fn phase(app: &App) -> Phase {
         *app.world().resource::<State<Phase>>().get()
     }
@@ -327,8 +347,21 @@ mod tests {
         let grunt = app.world_mut().spawn(grunt).id();
         kill(&mut app, grunt);
         assert_eq!(phase(&app), Phase::Fighting);
+        assert!(!is_killed(&app));
         kill(&mut app, boss);
         assert_eq!(phase(&app), Phase::Won);
+        assert!(is_killed(&app));
+    }
+
+    #[test]
+    fn a_new_fight_begins_with_the_boss_not_killed() {
+        let (mut app, boss) = fight_at(START);
+        kill(&mut app, boss);
+        app.world_mut()
+            .resource_mut::<NextState<Phase>>()
+            .set(Phase::Fighting);
+        run_frames(&mut app, 1);
+        assert!(!is_killed(&app));
     }
 
     #[test]
@@ -349,6 +382,7 @@ mod tests {
             }
             run_frames(&mut app, 1);
             assert_eq!(phase(&app), Phase::Lost);
+            assert!(is_killed(&app));
         }
     }
 }
