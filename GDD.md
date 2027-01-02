@@ -59,10 +59,12 @@ they step into it.
 
 Light is the main thing to play with: every projectile and enemy bolt carries a small
 light in its own colour, and an explosion lights up everything around it for a moment.
-Walls stop all of it, so it falls through openings and swings as its source moves.
+Walls stop all of it, so it falls through openings and swings as its source moves. Rocks
+and trees throw shadows that swing the same way, and what stands in one is as hard to see
+as what no light reaches, and no harder.
 
-What the player has no free line to is black: no creature there is seen, not even its
-eyes, and no light. In what they can see, the darkness is never complete, so nothing hits
+What walls hide from the player is black: no creature there is seen, not even its eyes,
+and no light. In what they can see, the darkness is never complete, so nothing hits
 the player unseen. Numbers and text stay bright and easy to read, also over the black.
 
 Menus belong to the same night: near-black panels, letters the colour of bone, edges and
@@ -123,10 +125,10 @@ Every opening is wide enough for the largest enemy.
 
 Eight things stand in the rooms of a maze, four rocks and four dead trees, in other places every
 wave and where possible one of each near the start. They stop everybody and everything
-that flies just as the rock between the rooms does, but not light. Of a tree only the trunk
-is in the way. The largest enemy gets around each of them on every side, so they give cover
-from spitters and never a safe corner. None stands where the player starts or on a pile of
-gold.
+that flies just as the rock between the rooms does, and light as well, but the player sees
+past them. Of a tree only the trunk is in the way. The largest enemy gets around each of
+them on every side, so they give cover from spitters and never a safe corner. None stands
+where the player starts or on a pile of gold.
 
 A small map in a corner of the screen shows the rooms entered in this wave, where the player
 is, and which openings lead on: those not yet taken are bright. It shows neither enemies nor

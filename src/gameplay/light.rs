@@ -1,9 +1,9 @@
 //! Darkness over the arena, and the lights that push it back.
 //!
 //! Everything drawn in the world lies in the dark unless a [`Light`] reaches it, and walls
-//! stop light. Whatever is drawn at a height of two or more, and all UI, keeps its own
-//! brightness. What the player has no free line to is not seen at all, except what is
-//! drawn at a height of three or more, and UI.
+//! and obstacles stop light. Whatever is drawn at a height of two or more, and all UI,
+//! keeps its own brightness. What walls hide from the player is not seen at all, except
+//! what is drawn at a height of three or more, and UI.
 
 mod reach;
 
@@ -36,7 +36,7 @@ const SIGHT_RADIUS: f32 = 1700.0;
 const SIGHT_RAYS: usize = 2048;
 const BETWEEN_RAYS: f32 = 4.0;
 const MOST_RAYS: usize = (SPACE - SIGHT_RAYS) / MAX_LIGHTS;
-const OUT_OF_THE_WALL: f32 = 1.0;
+const OUT_OF_THE_WAY: f32 = 1.0;
 
 /// What the player carries while unharmed.
 pub const LANTERN: Light = Light {
@@ -46,8 +46,8 @@ pub const LANTERN: Light = Light {
 };
 const BOLT_REACH: f32 = 110.0;
 
-/// Darkens the arena during a run and hides what the player has no free line to. Gives the
-/// player a lantern and every bolt a light of its own colour.
+/// Darkens the arena during a run and hides what walls keep from the player's sight. Gives
+/// the player a lantern and every bolt a light of its own colour.
 pub struct LightPlugin;
 
 impl Plugin for LightPlugin {
@@ -113,8 +113,9 @@ where
         );
 }
 
-/// Makes its entity shine on the ground and bodies around it, as far as no wall is in the
-/// way. Follows the entity, also as the child of another, and may change at any time.
+/// Makes its entity shine on the ground and bodies around it, as far as no wall or
+/// obstacle is in the way. Follows the entity, also as the child of another, and may change
+/// at any time.
 ///
 /// When there are more lights than can be drawn at once, those with the smallest
 /// radius stay dark.
@@ -339,18 +340,18 @@ fn gather(
 
     let mut reaches = Reaches::default();
     let sight = eye.map_or_else(Source::default, |eye| {
-        let fan = reaches.cast(level, eye, SIGHT_RADIUS, SIGHT_RAYS);
+        let fan = reaches.cast(level, &[], eye, SIGHT_RADIUS, SIGHT_RAYS);
         Source::new(eye, SIGHT_RADIUS, Vec3::ZERO, fan)
     });
     let mut sources = [Source::default(); MAX_LIGHTS];
     for (source, (at, light)) in sources.iter_mut().zip(&lights) {
-        let at = if level.wall_clearance(*at) < OUT_OF_THE_WALL {
-            level.clamp(*at, OUT_OF_THE_WALL)
+        let at = if level.clearance(*at) < OUT_OF_THE_WAY {
+            level.clamp(*at, OUT_OF_THE_WAY)
         } else {
             *at
         };
         let rays = ((TAU * light.radius / BETWEEN_RAYS) as usize).clamp(1, MOST_RAYS);
-        let fan = reaches.cast(level, at, light.radius, rays);
+        let fan = reaches.cast(level, level.obstacles(), at, light.radius, rays);
         let brightness = 1.0 - light.flicker * dip(seconds);
         *source = Source::new(at, light.radius, light.color.to_vec3() * brightness, fan);
     }
@@ -373,6 +374,7 @@ mod tests {
     use super::*;
     use crate::gameplay::{
         bolt::bolt,
+        obstacle::{Kind, Obstacle},
         player::PlayerPlugin,
         testing::{FRAME, playing, run_frames},
     };
@@ -480,6 +482,35 @@ mod tests {
         let inside = Vec2::new(102.0, 0.0);
         let (lights, _) = gather(&level, None, [(inside, STEADY)], 0.0);
         assert!((90.0..100.0).contains(&lights.sources[0].at.x));
+    }
+
+    fn level_with_a_rock_from_60_to_140() -> Level {
+        Level::with_obstacles(vec![Obstacle {
+            kind: Kind::Rock,
+            at: Vec2::new(100.0, 0.0),
+            radius: 40.0,
+        }])
+    }
+
+    #[test]
+    fn what_explodes_on_an_obstacle_shines_from_in_front_of_it() {
+        let level = level_with_a_rock_from_60_to_140();
+        let (lights, _) = gather(&level, None, [(Vec2::new(62.0, 0.0), STEADY)], 0.0);
+        assert!((58.0..60.0).contains(&lights.sources[0].at.x));
+    }
+
+    #[test]
+    fn an_obstacle_stops_light_but_not_sight() {
+        let level = level_with_a_rock_from_60_to_140();
+        let rays = |level: &Level, eye, lights: &[(Vec2, Light)]| {
+            let (_, reaches) = gather(level, eye, lights.iter().copied(), 0.0);
+            reaches.picture().data
+        };
+        let open = Level::default();
+        let lit = [(Vec2::ZERO, STEADY)];
+        assert!(rays(&level, None, &lit) != rays(&open, None, &lit));
+        let eye = Some(Vec2::ZERO);
+        assert!(rays(&level, eye, &[]) == rays(&open, eye, &[]));
     }
 
     #[test]
