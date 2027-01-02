@@ -33,7 +33,8 @@ right. Keys are w a s d, Left Right Up Down, Escape, space, Return and other X k
 names. tools/PLAYTEST.md has a worked example.
 
 start hands its environment to the game: WANDTATO_WAVE=5 tools/play start makes runs
-begin at wave 5. WANDTATO_GOLD and WANDTATO_IMMORTAL=1 work the same way.
+begin at wave 5. WANDTATO_GOLD, WANDTATO_IMMORTAL=1 and
+WANDTATO_PLAYER_FEELS=all work the same way.
 USAGE
 }
 

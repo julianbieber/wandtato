@@ -14,6 +14,7 @@ use super::{
     bag::Bag,
     bolt::Bolt,
     combat::{Health, Killed, Radius},
+    debug_start::let_player_feel,
     enemy::Enemy,
     gold::{Gold, GoldPiece},
     items::Item,
@@ -105,6 +106,7 @@ fn run_of(player: Autoplayer, seed: u64) -> App {
         .insert_resource(MazeSeed(Some(seed)))
         .insert_state(Screen::Gameplay);
     add_rules(&mut app);
+    let_player_feel(&mut app);
     add_player(player, &mut app);
     add_tally(&mut app);
     take_turns(&mut app);

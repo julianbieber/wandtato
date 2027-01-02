@@ -77,9 +77,30 @@ pub struct WalkedFrom(pub Vec2);
 pub struct Thrown(pub Vec2);
 
 /// Gets going, turns and stops only slowly. Moves at this velocity, which follows the
-/// enemy's own steps.
+/// own steps of the enemy or the player.
 #[derive(Component)]
 pub struct Sliding(pub Vec2);
+
+impl Sliding {
+    /// Where a body of `radius` that would walk at the velocity `own` gets to instead.
+    pub fn slide(
+        &mut self,
+        own: Vec2,
+        level: &Level,
+        from: Vec2,
+        radius: f32,
+        seconds: f32,
+    ) -> Vec2 {
+        if seconds <= 0.0 {
+            return from;
+        }
+        let follows = 1.0 - (-GRIP_PER_SECOND * seconds).exp();
+        let velocity = self.0.lerp(own, follows);
+        let at = level.walk(from, from + velocity * seconds, radius);
+        self.0 = (at - from) / seconds;
+        at
+    }
+}
 
 /// Stands where it is until it is hurt or thrown or the player comes into its sight.
 #[derive(Component)]
@@ -281,7 +302,7 @@ fn slide(
             &mut Sliding,
             Has<Thrown>,
         ),
-        Without<Asleep>,
+        (With<Enemy>, Without<Asleep>),
     >,
 ) {
     let seconds = time.delta_secs();
@@ -295,10 +316,7 @@ fn slide(
             sliding.0 = own;
             continue;
         }
-        let follows = 1.0 - (-GRIP_PER_SECOND * seconds).exp();
-        let velocity = sliding.0.lerp(own, follows);
-        let at = level.walk(from, from + velocity * seconds, radius.0);
-        sliding.0 = (at - from) / seconds;
+        let at = sliding.slide(own, &level, from, radius.0, seconds);
         transform.translation = at.extend(transform.translation.z);
     }
 }

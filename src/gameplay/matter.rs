@@ -50,12 +50,12 @@ const LOOSENESS: f32 = 0.13;
 /// level, lets fire spread and hurts who stands in it, slows enemies that stand in water, and
 /// holds them where it freezes and lets them slide on ice. Lets lightning run through water,
 /// where it hurts them. Boils water and ice away where fire, embers and explosions meet them,
-/// and hurts enemies in the steam.
+/// and hurts enemies in the steam. [`PlayerFeels`] says which of these the player shares.
 pub struct MatterPlugin;
 
 impl Plugin for MatterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((
+        app.init_resource::<PlayerFeels>().add_plugins((
             move_grains,
             grow_grass,
             throwing::listen,
@@ -67,6 +67,15 @@ impl Plugin for MatterPlugin {
             steam::scald,
         ));
     }
+}
+
+/// Which surfaces affect the player in the way they affect enemies. None by default.
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct PlayerFeels {
+    pub water: bool,
+    pub ice: bool,
+    pub lightning: bool,
+    pub steam: bool,
 }
 
 /// Shows matter, lets fire shine and shows lightning in water. Needs [`MatterPlugin`], a

@@ -3,7 +3,7 @@
 use bevy::{ecs::system::SystemParam, platform::collections::HashSet, prelude::*};
 
 use super::{
-    Grains,
+    Grains, PlayerFeels,
     lying::{cells_along, cells_within},
     water::{FOOT, stands_in},
 };
@@ -11,6 +11,7 @@ use crate::gameplay::{
     Pause, Phase, Step,
     combat::{Hit, Radius},
     enemy::Enemy,
+    player::Player,
     projectile::{Projectile, Struck},
 };
 
@@ -60,7 +61,9 @@ struct LeftCharge {
 #[derive(SystemParam)]
 struct Waters<'w, 's> {
     grains: Res<'w, Grains>,
+    feels: Res<'w, PlayerFeels>,
     enemies: Query<'w, 's, (Entity, &'static Transform, &'static Radius), With<Enemy>>,
+    players: Query<'w, 's, (Entity, &'static Transform, &'static Radius), With<Player>>,
     commands: Commands<'w, 's>,
 }
 
@@ -74,7 +77,8 @@ impl Waters<'_, '_> {
         if puddle.is_empty() || is_known {
             return;
         }
-        for (entity, at, radius) in &self.enemies {
+        let players = self.players.iter().filter(|_| self.feels.lightning);
+        for (entity, at, radius) in self.enemies.iter().chain(players) {
             let at = at.translation.truncate();
             if stands_in(at, radius.0, |cell| puddle.contains(&cell)) {
                 let damage = charge.damage;
@@ -172,7 +176,7 @@ mod tests {
         combat::{CombatPlugin, Health},
         enemy::{EnemyPlugin, Kind, enemy_of_kind},
         matter::{Grain, Matter, MatterPlugin},
-        player::{Player, PlayerPlugin},
+        player::PlayerPlugin,
         projectile::{ProjectilePlugin, release},
         spell::{Spell, next_cast},
         testing::{playing, run_frames},
@@ -349,6 +353,30 @@ mod tests {
         assert_eq!(lost(&app, aside), 2.0 * DAMAGE);
     }
 
+    fn player(app: &mut App) -> Entity {
+        let mut players = app.world_mut().query_filtered::<Entity, With<Player>>();
+        players.single(app.world()).unwrap()
+    }
+
+    #[test]
+    fn a_player_who_feels_lightning_is_shocked_once_in_the_water_it_runs_through() {
+        for (feels, is_wet) in [(true, true), (true, false), (false, true)] {
+            let mut app = fight();
+            app.insert_resource(PlayerFeels {
+                lightning: feels,
+                ..default()
+            });
+            if is_wet {
+                lay(&mut app, Matter::Water, Vec2::ZERO, Vec2::splat(60.0));
+            }
+            cast(&mut app, &[Spell::Lightning], Vec2::ZERO);
+            run_frames(&mut app, 15);
+            let player = player(&mut app);
+            let expected = if feels && is_wet { DAMAGE } else { 0.0 };
+            assert_eq!(lost(&app, player), expected);
+        }
+    }
+
     #[test]
     fn it_hurts_the_boss_in_water_and_never_the_player() {
         let mut app = fight();
@@ -358,8 +386,7 @@ mod tests {
         cast(&mut app, &[Spell::Lightning], Vec2::ZERO);
         run_frames(&mut app, 5);
         assert!(lost(&app, boss) >= 2.0 * DAMAGE);
-        let mut players = app.world_mut().query_filtered::<&Health, With<Player>>();
-        let player = players.single(app.world()).unwrap();
-        assert_eq!(player.current, player.max);
+        let player = player(&mut app);
+        assert_eq!(lost(&app, player), 0.0);
     }
 }

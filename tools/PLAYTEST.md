@@ -82,6 +82,7 @@ WANDTATO_WAVE=10 WANDTATO_GOLD=500 WANDTATO_IMMORTAL=1 tools/play start
 | `WANDTATO_WAVE` | runs start at this wave | 1 to 10 |
 | `WANDTATO_GOLD` | runs start with this much gold | 0 to 1000000 |
 | `WANDTATO_IMMORTAL` | `1` keeps the player from losing health; hits still show | 0 or 1 |
+| `WANDTATO_PLAYER_FEELS` | these surfaces affect the player as they do enemies | `all`, `none`, or some of `water,ice,lightning,steam` with commas between them |
 
 - They work with `cargo run` too. Release builds ignore them.
 - A value outside these stops the game at once, and `start` prints which variable it was.
@@ -91,6 +92,25 @@ WANDTATO_WAVE=10 WANDTATO_GOLD=500 WANDTATO_IMMORTAL=1 tools/play start
 - **The won screen:** the same with `WANDTATO_WAVE=10`.
 - **The boss:** `WANDTATO_WAVE=10`. He is there from the start, on the right of the player.
 - **The death screen:** a late wave without `WANDTATO_IMMORTAL`, standing still.
+
+## Letting the surfaces affect the player
+
+Water, ice, lightning and steam affect only enemies. To try out how the game plays when
+they affect the player too, in your own window:
+
+```bash
+WANDTATO_PLAYER_FEELS=all cargo run
+WANDTATO_PLAYER_FEELS=water,steam cargo run      # only these two
+```
+
+- **water:** the player walks at half speed in it.
+- **ice:** the player is held for two seconds where water freezes under them, and slides on
+  ice after that.
+- **lightning:** the player takes its damage when it runs through the water they stand in.
+- **steam:** the player is hurt in it at a steady pace.
+
+To get there at once, add `WANDTATO_GOLD=500` and buy Water flask, Frost shard, Lightning
+and Bomb. With `WANDTATO_IMMORTAL=1` the hits only show.
 
 ## Judging whether a run can be won
 
@@ -117,5 +137,6 @@ collected/health lost` for each wave.
 - **The mover plays sensibly, not well.** A run it wins can be won; one it loses may
   still be winnable.
 - It counts game time in steady frames, 60 to the second, and ignores the `WANDTATO_`
-  variables.
+  variables but `WANDTATO_PLAYER_FEELS`. The mover does not know of it and walks into
+  water, ice and steam as ever.
 - To see a change on the screen you still need `tools/play`.
