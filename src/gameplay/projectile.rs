@@ -22,6 +22,7 @@ const EXPLOSION_TIME: Duration = Duration::from_millis(200);
 const COLOR: Color = Color::srgb(1.0, 0.9, 0.4);
 const COLOR_OF_OIL: Color = Color::srgb(0.9, 0.5, 0.15);
 const COLOR_OF_WATER: Color = Color::srgb(0.2, 0.5, 0.95);
+const COLOR_OF_FROST: Color = Color::srgb(0.5, 0.75, 1.0);
 const COLOR_OF_WIND: Color = Color::srgb(0.35, 0.42, 0.5);
 const BLOWN_AT: f32 = 620.0;
 const REACH: f32 = 90.0;
@@ -158,6 +159,8 @@ pub fn projectile(projectile: Projectile, position: Vec2) -> impl Bundle {
 fn color_of(shot: &Shot) -> Color {
     if shot.gust > 0.0 {
         COLOR_OF_WIND
+    } else if shot.freezes {
+        COLOR_OF_FROST
     } else {
         match shot.puddle.map(|puddle| puddle.of) {
             Some(Liquid::Oil) => COLOR_OF_OIL,
@@ -478,6 +481,7 @@ mod tests {
         homing: false,
         puddle: None,
         gust: 0.0,
+        freezes: false,
         leaves_embers: false,
         on_hit: Vec::new(),
     };

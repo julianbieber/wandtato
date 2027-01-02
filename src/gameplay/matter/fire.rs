@@ -103,6 +103,9 @@ impl Grains {
     }
 
     fn ignite(&mut self, cell: IVec2) {
+        if self.lying.column(cell).is_icy() {
+            self.lying.turn(cell, Matter::Ice, Matter::Water);
+        }
         if let Some(heat) = self.lying.ignite(cell) {
             self.glowing.push(Glowing {
                 cell,

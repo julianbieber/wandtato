@@ -5,6 +5,7 @@
 mod casting;
 mod drawing;
 mod fire;
+mod ice;
 mod lying;
 mod shining;
 mod stirring;
@@ -13,7 +14,10 @@ mod water;
 
 use std::f32::consts::TAU;
 
-use bevy::prelude::*;
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use super::{Phase, Step, arena::Level, levels::open_level, meadow::Meadow};
 use lying::Lying;
@@ -38,8 +42,9 @@ const LOOSENESS: f32 = 0.13;
 
 /// Throws matter where bodies are hit and killed, shots explode and shots end, and stirs
 /// what lies where shots explode, bodies walk and shots fly low. Lets spells spill oil and
-/// water, embers and blow matter away. Grows the grass of every level, lets fire spread and
-/// hurts who stands in it, and slows enemies that stand in water.
+/// water, drop embers, blow matter away and freeze water to ice. Grows the grass of every
+/// level, lets fire spread and hurts who stands in it, slows enemies that stand in water, and
+/// holds them where it freezes and lets them slide on ice.
 pub struct MatterPlugin;
 
 impl Plugin for MatterPlugin {
@@ -107,6 +112,7 @@ enum Matter {
     Fire,
     Oil,
     Water,
+    Ice,
 }
 
 struct Traits {
@@ -121,7 +127,7 @@ struct Traits {
 }
 
 impl Matter {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Blood,
         Self::Ember,
         Self::Ash,
@@ -132,6 +138,7 @@ impl Matter {
         Self::Fire,
         Self::Oil,
         Self::Water,
+        Self::Ice,
     ];
 
     fn glows_for(self) -> Option<f32> {
@@ -238,6 +245,16 @@ impl Matter {
                 fuel: None,
                 clings: true,
             },
+            Self::Ice => Traits {
+                color: Srgba::rgb(0.5, 0.8, 1.0),
+                weight: 1.3,
+                grip: 200.0,
+                spring: 0.35,
+                steepest: 1,
+                clod: 2,
+                fuel: None,
+                clings: true,
+            },
         }
     }
 }
@@ -332,6 +349,8 @@ struct Throw {
 pub struct Grains {
     flying: Vec<Flying>,
     glowing: Vec<Glowing>,
+    frozen: HashMap<IVec2, f32>,
+    just_frozen: HashSet<IVec2>,
     lying: Lying,
     dice: Dice,
 }
@@ -370,9 +389,11 @@ impl Grains {
     }
 
     fn pass(&mut self, seconds: f32, level: &Level) {
+        self.thaw(seconds);
         let Self {
             flying,
             glowing,
+            frozen,
             lying,
             ..
         } = self;
@@ -390,10 +411,18 @@ impl Grains {
                 let heat = flying.heat;
                 glowing.push(Glowing { cell, matter, heat });
             }
+            if matter == Matter::Ice
+                && let Some(cell) = cell
+            {
+                frozen.entry(cell).or_insert(ice::LASTS);
+            }
             false
         });
         glowing.retain_mut(|it| {
             it.heat -= seconds / it.matter.glows_for().unwrap_or(f32::EPSILON);
+            if lying.column(it.cell).is_icy() {
+                lying.turn(it.cell, Matter::Ice, Matter::Water);
+            }
             let is_out = it.heat <= 0.0 || lying.column(it.cell).is_wet();
             if is_out {
                 lying.turn_to_ash(it.cell, it.matter);
@@ -477,6 +506,8 @@ impl Grains {
     fn clear(&mut self) {
         self.flying.clear();
         self.glowing.clear();
+        self.frozen.clear();
+        self.just_frozen.clear();
         self.lying.clear();
     }
 }

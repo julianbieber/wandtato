@@ -9,6 +9,7 @@ pub enum Spell {
     Bomb,
     OilFlask,
     WaterFlask,
+    FrostShard,
     Gust,
     DoubleCast,
     TripleCast,
@@ -21,11 +22,12 @@ pub enum Spell {
 }
 
 impl Spell {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Spark,
         Self::Bomb,
         Self::OilFlask,
         Self::WaterFlask,
+        Self::FrostShard,
         Self::Gust,
         Self::DoubleCast,
         Self::TripleCast,
@@ -43,6 +45,7 @@ impl Spell {
             Self::Bomb => "Bomb",
             Self::OilFlask => "Oil flask",
             Self::WaterFlask => "Water flask",
+            Self::FrostShard => "Frost shard",
             Self::Gust => "Gust",
             Self::DoubleCast => "Double cast",
             Self::TripleCast => "Triple cast",
@@ -58,9 +61,12 @@ impl Spell {
     /// The sort of spell it is, for the player.
     pub fn kind(self) -> &'static str {
         match self {
-            Self::Spark | Self::Bomb | Self::OilFlask | Self::WaterFlask | Self::Gust => {
-                "Projectile"
-            }
+            Self::Spark
+            | Self::Bomb
+            | Self::OilFlask
+            | Self::WaterFlask
+            | Self::FrostShard
+            | Self::Gust => "Projectile",
             Self::DoubleCast | Self::TripleCast => "Multicast",
             Self::DamageUp | Self::Bounce | Self::Pierce | Self::Homing | Self::FireTrail => {
                 "Modifier"
@@ -76,6 +82,7 @@ impl Spell {
             Self::Bomb => "Slow, explodes on hit",
             Self::OilFlask => "Drips oil and bursts into a puddle of it, which burns hot and long",
             Self::WaterFlask => "Bursts into a puddle that puts out fire and slows enemies in it",
+            Self::FrostShard => "Weak. Freezes puddles: enemies in them are held, then slide",
             Self::Gust => "Blows matter and light enemies away from you, hurts nobody",
             Self::DoubleCast => "Casts the next two spells together",
             Self::TripleCast => "Casts the next three spells together",
@@ -95,6 +102,7 @@ impl Spell {
             Self::Bomb => 12,
             Self::OilFlask => 10,
             Self::WaterFlask => 8,
+            Self::FrostShard => 8,
             Self::Gust => 8,
             Self::DoubleCast => 10,
             Self::TripleCast => 15,
@@ -121,6 +129,7 @@ impl Spell {
             Self::Bomb => 10.0,
             Self::OilFlask => 7.0,
             Self::WaterFlask => 6.0,
+            Self::FrostShard => 5.0,
             Self::Gust => 6.0,
             Self::DoubleCast => 2.0,
             Self::TripleCast => 3.0,
@@ -167,6 +176,8 @@ pub struct Shot {
     /// How far around its start it blows matter and light enemies away. Above zero it is a
     /// wind that takes along what it flies over, and only heavy enemies count as hit.
     pub gust: f32,
+    /// Whether it turns water to ice, where it starts and on its way.
+    pub freezes: bool,
     /// Whether it drops embers on its way.
     pub leaves_embers: bool,
     /// Released from the place of every hit.
@@ -183,6 +194,7 @@ const SPARK: Shot = Shot {
     homing: false,
     puddle: None,
     gust: 0.0,
+    freezes: false,
     leaves_embers: false,
     on_hit: Vec::new(),
 };
@@ -197,6 +209,7 @@ const BOMB: Shot = Shot {
     homing: false,
     puddle: None,
     gust: 0.0,
+    freezes: false,
     leaves_embers: false,
     on_hit: Vec::new(),
 };
@@ -214,6 +227,7 @@ const OIL_FLASK: Shot = Shot {
         reach: 45.0,
     }),
     gust: 0.0,
+    freezes: false,
     leaves_embers: false,
     on_hit: Vec::new(),
 };
@@ -231,6 +245,22 @@ const WATER_FLASK: Shot = Shot {
         reach: 50.0,
     }),
     gust: 0.0,
+    freezes: false,
+    leaves_embers: false,
+    on_hit: Vec::new(),
+};
+
+const FROST_SHARD: Shot = Shot {
+    speed: 350.0,
+    damage: 5.0,
+    radius: 4.0,
+    blast: 0.0,
+    pierces: 0,
+    bounces: 0,
+    homing: false,
+    puddle: None,
+    gust: 0.0,
+    freezes: true,
     leaves_embers: false,
     on_hit: Vec::new(),
 };
@@ -245,6 +275,7 @@ const GUST: Shot = Shot {
     homing: false,
     puddle: None,
     gust: 80.0,
+    freezes: false,
     leaves_embers: false,
     on_hit: Vec::new(),
 };
@@ -319,6 +350,7 @@ impl<I: Iterator<Item = (usize, Spell)>> Draw<'_, I> {
                 Spell::Bomb => shots.push(self.modified(BOMB)),
                 Spell::OilFlask => shots.push(self.modified(OIL_FLASK)),
                 Spell::WaterFlask => shots.push(self.modified(WATER_FLASK)),
+                Spell::FrostShard => shots.push(self.modified(FROST_SHARD)),
                 Spell::Gust => shots.push(self.modified(GUST)),
                 Spell::TriggerSpark => {
                     let spark = self.modified(SPARK);
@@ -453,6 +485,7 @@ mod tests {
                 Some(25.0),
                 Some(2.0),
                 Some(2.0),
+                Some(5.0),
                 Some(0.0),
                 None,
                 None,

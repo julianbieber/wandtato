@@ -1,60 +1,127 @@
-//! What water on the ground does to those who stand in it.
+//! What water and ice on the ground do to those who stand in them.
 
 use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
 use super::{Grains, lying::cell_at};
-use crate::gameplay::{Step, combat::Radius, enemy::Enemy};
+use crate::gameplay::{
+    Step,
+    boss::Boss,
+    combat::Radius,
+    enemy::{Enemy, Sliding, WalkedFrom},
+};
 
 const SPEED_KEPT: f32 = 0.5;
+const HELD_FOR: f32 = 2.0;
 const PLACES_UNDER_A_BODY: usize = 24;
-const LEAST_WET_PLACES: usize = 6;
+const LEAST_PLACES: usize = 6;
 const FOOT: f32 = 0.8;
 const GOLDEN_TURN: f32 = 0.381_966;
 
 pub fn wade(app: &mut App) {
-    app.add_systems(Update, slow_in_water.in_set(Step::Collide));
+    app.add_systems(
+        Update,
+        (slow_or_hold, let_slide).chain().in_set(Step::Collide),
+    );
 }
 
 #[derive(Component)]
-struct Wading {
-    dry_speed: f32,
+struct Hampered {
+    own_speed: f32,
+    held_for: f32,
 }
 
-fn slow_in_water(
-    grains: Res<Grains>,
-    mut enemies: Query<(Entity, &Transform, &Radius, &mut Enemy, Option<&Wading>)>,
+fn slow_or_hold(
+    time: Res<Time>,
+    mut grains: ResMut<Grains>,
+    mut enemies: Query<(
+        Entity,
+        &Transform,
+        &Radius,
+        &mut Enemy,
+        Option<&mut Hampered>,
+        Has<Boss>,
+    )>,
     mut commands: Commands,
 ) {
-    for (entity, at, radius, mut enemy, wading) in &mut enemies {
-        let is_wet = grains.is_wet_under(at.translation.truncate(), radius.0);
-        match wading {
-            None if is_wet => {
-                let dry_speed = enemy.speed;
-                enemy.speed *= SPEED_KEPT;
-                commands.entity(entity).try_insert(Wading { dry_speed });
+    for (entity, at, radius, mut enemy, hampered, is_boss) in &mut enemies {
+        let at = at.translation.truncate();
+        let (own_speed, held_for) = hampered
+            .as_ref()
+            .map_or((enemy.speed, 0.0), |it| (it.own_speed, it.held_for));
+        let is_caught = !is_boss
+            && !grains.just_frozen.is_empty()
+            && stands_in(at, radius.0, |cell| grains.just_frozen.contains(&cell));
+        let held_for = if is_caught {
+            HELD_FOR
+        } else {
+            (held_for - time.delta_secs()).max(0.0)
+        };
+        let is_held = held_for > 0.0;
+        if !is_held && !stands_in(at, radius.0, |cell| grains.lying.column(cell).is_wet()) {
+            if hampered.is_some() {
+                enemy.speed = own_speed;
+                commands.entity(entity).try_remove::<Hampered>();
             }
-            Some(wading) if !is_wet => {
-                enemy.speed = wading.dry_speed;
-                commands.entity(entity).try_remove::<Wading>();
+            continue;
+        }
+        enemy.speed = own_speed * if is_held { 0.0 } else { SPEED_KEPT };
+        let now = Hampered {
+            own_speed,
+            held_for,
+        };
+        match hampered {
+            Some(mut hampered) => *hampered = now,
+            None => {
+                commands.entity(entity).try_insert(now);
             }
-            _ => {}
+        }
+    }
+    grains.just_frozen.clear();
+}
+
+fn let_slide(
+    time: Res<Time>,
+    grains: Res<Grains>,
+    enemies: Query<(
+        Entity,
+        &Transform,
+        &WalkedFrom,
+        &Radius,
+        &Enemy,
+        Has<Sliding>,
+        Option<&Boss>,
+    )>,
+    mut commands: Commands,
+) {
+    for (entity, at, walked_from, radius, enemy, slides, boss) in &enemies {
+        let at = at.translation.truncate();
+        let is_held = enemy.speed <= 0.0;
+        let is_charging = boss.is_some_and(|boss| boss.charge().is_some());
+        let is_on_ice = !is_held
+            && !is_charging
+            && stands_in(at, radius.0, |cell| grains.lying.column(cell).is_icy());
+        if is_on_ice && !slides {
+            let velocity = (at - walked_from.0) / time.delta_secs().max(f32::EPSILON);
+            commands
+                .entity(entity)
+                .try_insert(Sliding(velocity.clamp_length_max(enemy.speed)));
+        } else if slides && !is_on_ice {
+            commands.entity(entity).try_remove::<Sliding>();
         }
     }
 }
 
-impl Grains {
-    fn is_wet_under(&self, at: Vec2, radius: f32) -> bool {
-        let wet = (0..PLACES_UNDER_A_BODY)
-            .map(|place| {
-                let out = ((place as f32 + 0.5) / PLACES_UNDER_A_BODY as f32).sqrt();
-                let turn = place as f32 * GOLDEN_TURN * TAU;
-                at + Vec2::from_angle(turn) * out * radius * FOOT
-            })
-            .filter(|place| self.lying.column(cell_at(*place)).is_wet());
-        wet.take(LEAST_WET_PLACES).count() == LEAST_WET_PLACES
-    }
+fn stands_in(at: Vec2, radius: f32, is_it: impl Fn(IVec2) -> bool) -> bool {
+    let places = (0..PLACES_UNDER_A_BODY)
+        .map(|place| {
+            let out = ((place as f32 + 0.5) / PLACES_UNDER_A_BODY as f32).sqrt();
+            let turn = place as f32 * GOLDEN_TURN * TAU;
+            at + Vec2::from_angle(turn) * out * radius * FOOT
+        })
+        .filter(|place| is_it(cell_at(*place)));
+    places.take(LEAST_PLACES).count() == LEAST_PLACES
 }
 
 #[cfg(test)]
@@ -118,6 +185,25 @@ mod tests {
                 grains.glowing.push(Glowing { cell, matter, heat });
             }
         }
+    }
+
+    fn freeze_at(app: &mut App, at: Vec2) {
+        let mut grains = app.world_mut().resource_mut::<Grains>();
+        grains.freeze(at, at, 10.0);
+    }
+
+    fn icy_within(app: &App, at: Vec2, reach: f32) -> f32 {
+        let cells: Vec<_> = cells_within(at, reach).collect();
+        let icy = cells
+            .iter()
+            .filter(|(cell, _)| grains(app).lying.column(*cell).is_icy());
+        icy.count() as f32 / cells.len() as f32
+    }
+
+    fn step(app: &mut App, entity: Entity) -> Vec2 {
+        let from = place(app, entity);
+        run_frames(app, 1);
+        place(app, entity) - from
     }
 
     fn wet_within(app: &App, at: Vec2, reach: f32) -> f32 {
@@ -210,20 +296,29 @@ mod tests {
     }
 
     #[test]
-    fn the_player_walks_through_water_as_over_ground() {
-        let way = |is_wet: bool| {
+    fn the_player_walks_through_water_and_over_ice_as_over_ground() {
+        let way = |ground: Option<Matter>, freezes: bool| {
             let mut app = fight();
-            if is_wet {
-                lay(&mut app, Matter::Water, Vec2::ZERO, Vec2::splat(200.0));
+            if let Some(matter) = ground {
+                lay(&mut app, matter, Vec2::ZERO, Vec2::splat(200.0));
+            }
+            if freezes {
+                freeze_at(&mut app, Vec2::ZERO);
             }
             let player = player(&mut app);
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keys.press(KeyCode::KeyD);
             run_frames(&mut app, 5);
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::KeyD);
+            run_frames(&mut app, 3);
             place(&app, player).x
         };
-        assert!(way(true) > 50.0);
-        assert_eq!(way(true), way(false));
+        let dry = way(None, false);
+        assert!(dry > 50.0);
+        assert_eq!(way(Some(Matter::Water), false), dry);
+        assert_eq!(way(Some(Matter::Water), true), dry);
+        assert_eq!(way(Some(Matter::Ice), false), dry);
     }
 
     #[test]
@@ -319,12 +414,17 @@ mod tests {
     }
 
     #[test]
-    fn the_same_flasks_make_the_same_puddle() {
+    fn the_same_flasks_and_shard_make_the_same_ice() {
         let puddle = || {
             let mut app = fight();
             cast(
                 &mut app,
-                &[Spell::DoubleCast, Spell::WaterFlask, Spell::WaterFlask],
+                &[
+                    Spell::TripleCast,
+                    Spell::WaterFlask,
+                    Spell::WaterFlask,
+                    Spell::FrostShard,
+                ],
                 Vec2::ZERO,
                 Vec2::X,
             );
@@ -333,12 +433,174 @@ mod tests {
             run_frames(&mut app, 25);
             let cells = cells_within(Vec2::new(180.0, 0.0), 120.0);
             let wet: Vec<_> = cells
-                .map(|(cell, _)| grains(&app).lying.column(cell).is_wet())
+                .map(|(cell, _)| grains(&app).lying.column(cell).top().map(|it| it.matter))
                 .collect();
             (wet, place(&app, target))
         };
         let first = puddle();
-        assert!(first.0.contains(&true));
+        assert!(first.0.contains(&Some(Matter::Ice)));
         assert!(first == puddle());
+    }
+
+    #[test]
+    fn a_frost_shard_stops_a_crowd_in_a_puddle_and_not_on_dry_ground() {
+        let walked = |first: &[Spell]| {
+            let mut app = fight();
+            let crowd = [-26.0, 0.0, 26.0].map(|y| {
+                [240.0, 266.0].map(|x| {
+                    let grunt = enemy_of_kind(Kind::Grunt, WALKER, 100.0, Vec2::new(x, y));
+                    app.world_mut().spawn(grunt).id()
+                })
+            });
+            for spells in [first, &[Spell::FrostShard]] {
+                if !spells.is_empty() {
+                    cast(&mut app, spells, Vec2::new(60.0, 0.0), Vec2::X);
+                }
+                run_frames(&mut app, 8);
+            }
+            let crowd = crowd.as_flattened();
+            let before: Vec<_> = crowd.iter().map(|it| place(&app, *it)).collect();
+            run_frames(&mut app, 12);
+            let ways = crowd.iter().zip(before);
+            ways.map(|(it, from)| place(&app, *it).distance(from))
+                .collect::<Vec<_>>()
+        };
+        let held = walked(&[Spell::WaterFlask]);
+        assert!(held.iter().all(|way| *way < 2.0), "{held:?}");
+        let free = walked(&[]);
+        assert!(free.iter().all(|way| *way > 50.0), "{free:?}");
+    }
+
+    #[test]
+    fn whoever_stands_in_freezing_water_is_held_for_a_moment_and_then_gets_going_slowly() {
+        for kind in [Kind::Grunt, Kind::Runner, Kind::Brute, Kind::Spitter] {
+            let mut app = fight();
+            let start = Vec2::new(500.0, 0.0);
+            let enemy = enemy_of_kind(kind, WALKER, 100.0, start);
+            let enemy = app.world_mut().spawn(enemy).id();
+            lay(&mut app, Matter::Water, start, Vec2::splat(60.0));
+            run_frames(&mut app, 2);
+            freeze_at(&mut app, start);
+            run_frames(&mut app, 1);
+            let held = (0..).take_while(|_| step(&mut app, enemy) == Vec2::ZERO);
+            let held = held.count() as f32 * FRAME;
+            assert!((held - HELD_FOR).abs() < 2.5 * FRAME, "{kind:?} {held}");
+            let own = WALKER.speed * kind.traits().speed * FRAME;
+            let slow = step(&mut app, enemy).length();
+            assert!(slow > 0.0 && slow < 0.4 * own, "{kind:?} {slow} {own}");
+            run_frames(&mut app, 15);
+            assert!(step(&mut app, enemy).length() > 0.7 * own, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn ice_holds_neither_the_boss_nor_who_walks_onto_it_later() {
+        for is_boss in [true, false] {
+            let mut app = fight();
+            app.insert_resource(Level::for_boss(1));
+            let start = Vec2::new(480.0, 0.0);
+            let enemy = if is_boss {
+                app.world_mut().spawn(boss(WALKER, 1000.0, start)).id()
+            } else {
+                let grunt = enemy_of_kind(Kind::Grunt, WALKER, 100.0, start + 90.0 * Vec2::X);
+                app.world_mut().spawn(grunt).id()
+            };
+            lay(&mut app, Matter::Water, start, Vec2::splat(50.0));
+            run_frames(&mut app, 2);
+            freeze_at(&mut app, start);
+            for _ in 0..20 {
+                assert!(step(&mut app, enemy).x < 0.0, "{is_boss}");
+            }
+        }
+    }
+
+    #[test]
+    fn who_turns_on_ice_slides_on_in_the_old_direction() {
+        for is_boss in [false, true] {
+            let turns_after = |ground: Option<Matter>| {
+                let mut app = fight();
+                app.insert_resource(Level::for_boss(1));
+                let start = Vec2::new(350.0, 0.0);
+                let enemy = if is_boss {
+                    app.world_mut().spawn(boss(WALKER, 1000.0, start)).id()
+                } else {
+                    let grunt = enemy_of_kind(Kind::Grunt, WALKER, 100.0, start);
+                    app.world_mut().spawn(grunt).id()
+                };
+                if let Some(matter) = ground {
+                    lay(&mut app, matter, start, Vec2::splat(150.0));
+                }
+                run_frames(&mut app, 8);
+                assert!(step(&mut app, enemy).x < 0.0);
+                let player = player(&mut app);
+                let mut at = app.world_mut().get_mut::<Transform>(player).unwrap();
+                at.translation.x = 700.0;
+                (0..).take_while(|_| step(&mut app, enemy).x < 0.0).count()
+            };
+            assert_eq!(turns_after(None), 0, "{is_boss}");
+            let slides = turns_after(Some(Matter::Ice));
+            assert!((3..12).contains(&slides), "{is_boss} {slides}");
+        }
+    }
+
+    #[test]
+    fn a_frost_shard_freezes_the_puddle_it_flies_over_and_no_other() {
+        let mut app = fight();
+        let [below, apart] = [Vec2::new(200.0, 20.0), Vec2::new(200.0, -80.0)];
+        for at in [below, apart] {
+            lay(&mut app, Matter::Water, at, Vec2::splat(30.0));
+        }
+        cast(&mut app, &[Spell::FrostShard], Vec2::ZERO, Vec2::X);
+        run_frames(&mut app, 8);
+        assert!(icy_within(&app, below, 28.0) > 0.99);
+        assert_eq!(wet_within(&app, apart, 28.0), 1.0);
+    }
+
+    #[test]
+    fn a_frost_shard_released_by_a_trigger_freezes_where_it_starts() {
+        let mut app = fight();
+        let at = Vec2::new(200.0, 0.0);
+        lay(&mut app, Matter::Water, at, Vec2::splat(30.0));
+        let brute = enemy_of_kind(Kind::Brute, WALKER, 1000.0, at);
+        app.world_mut().spawn(brute);
+        let wand = [Spell::TriggerSpark, Spell::FrostShard];
+        cast(&mut app, &wand, Vec2::new(60.0, 0.0), Vec2::X);
+        run_frames(&mut app, 4);
+        assert!(icy_within(&app, at, 28.0) > 0.99);
+    }
+
+    #[test]
+    fn ice_thaws_to_water_by_itself_and_at_once_where_fire_reaches_it() {
+        let mut app = fight();
+        let at = Vec2::new(300.0, 0.0);
+        lay(&mut app, Matter::Water, at, Vec2::splat(30.0));
+        freeze_at(&mut app, at);
+        run_frames(&mut app, 30);
+        assert!(icy_within(&app, at, 28.0) > 0.99);
+        lay(&mut app, Matter::Ember, at, Vec2::splat(10.0));
+        run_frames(&mut app, 1);
+        assert_eq!(wet_within(&app, at, 8.0), 1.0);
+        assert!(grains(&app).glowing.is_empty());
+        assert!(icy_within(&app, at + 20.0 * Vec2::X, 6.0) > 0.99);
+        run_frames(&mut app, 35);
+        assert_eq!(wet_within(&app, at, 28.0), 1.0);
+    }
+
+    #[test]
+    fn fire_beside_ice_thaws_its_rim_and_does_not_cross_it() {
+        let mut app = fight();
+        let at = Vec2::new(300.0, 0.0);
+        lay(&mut app, Matter::Oil, at, Vec2::new(100.0, 20.0));
+        lay(&mut app, Matter::Water, at, Vec2::splat(30.0));
+        freeze_at(&mut app, at);
+        let start = at - 50.0 * Vec2::X;
+        lay(&mut app, Matter::Ember, start, Vec2::new(4.0, 20.0));
+        let mut has_thawed = false;
+        for _ in 0..40 {
+            run_frames(&mut app, 1);
+            has_thawed |= wet_within(&app, at - 28.0 * Vec2::X, 2.0) > 0.5;
+            assert_eq!(burning_near(&app, 380.0, 20.0), 0);
+        }
+        assert!(has_thawed);
     }
 }

@@ -41,6 +41,7 @@ const MOST_KINDS: usize = 16;
 const _: () = assert!(HIGHEST < HEIGHTS as usize && Matter::ALL.len() <= MOST_KINDS);
 
 const DULLED_AT_REST: f32 = 0.5;
+const ICE_IN_ANY_LIGHT: f32 = 0.85;
 const BLUE_IN_ANY_LIGHT: f32 = 0.8;
 
 const STREAK_TIME: f32 = 0.022;
@@ -246,6 +247,7 @@ fn spawn_pictures(
         let color = LinearRgba::from(matter.traits().color) * DULLED_AT_REST;
         let keeps_color = match matter {
             Matter::Water => BLUE_IN_ANY_LIGHT,
+            Matter::Ice => ICE_IN_ANY_LIGHT,
             _ => 0.0,
         };
         colors_at_rest[matter as usize] = color.to_vec3().extend(keeps_color);

@@ -64,7 +64,7 @@ impl Changes {
 }
 
 /// The grains of one cell, from the ground up. The lowest has lain there longest, but for
-/// water, which is always on top.
+/// water and ice, which are always on top.
 #[derive(Clone, Copy, Default)]
 pub struct Column {
     grains: [Option<Grain>; HIGHEST],
@@ -80,9 +80,14 @@ impl Column {
         self.grains.iter().flatten().last().copied()
     }
 
-    /// Whether water lies here.
+    /// Whether water lies here in the open.
     pub fn is_wet(&self) -> bool {
         self.top().is_some_and(|it| it.matter == Matter::Water)
+    }
+
+    /// Whether ice lies here in the open.
+    pub fn is_icy(&self) -> bool {
+        self.top().is_some_and(|it| it.matter == Matter::Ice)
     }
 
     /// Whether fire burns here that nothing smothers.
@@ -148,10 +153,10 @@ impl Lying {
         std::mem::take(&mut self.changed)
     }
 
-    /// Lays `grain` down at `at`, beneath any water there, or where it rolls from there because the place is
-    /// taken: downhill, towards `heading` where it is equally steep, and off the top of a
-    /// heap that is as high as can be. Returns the cell it
-    /// came to lie in, or `None` if there was room nowhere near.
+    /// Lays `grain` down at `at`, beneath any water or ice there, or where it rolls from
+    /// there because the place is taken: downhill, towards `heading` where it is equally
+    /// steep, and off the top of a heap that is as high as can be. Returns the cell it came
+    /// to lie in, or `None` if there was room nowhere near.
     pub fn rest(&mut self, grain: Grain, at: Vec2, heading: Vec2, level: &Level) -> Option<IVec2> {
         let steepest = grain.matter.traits().steepest;
         let mut cell = cell_at(at);
@@ -189,8 +194,8 @@ impl Lying {
         })
     }
 
-    /// Lays `grain` on top of what lies in `cell`, but beneath any water, if there is room,
-    /// without letting it roll.
+    /// Lays `grain` on top of what lies in `cell`, but beneath any water or ice, if there
+    /// is room, without letting it roll.
     pub fn grow(&mut self, grain: Grain, cell: IVec2) {
         self.put(grain, cell);
     }
@@ -222,6 +227,14 @@ impl Lying {
             .find(|grain| grain.matter == matter);
         if let Some(glowing) = glowing {
             glowing.matter = Matter::Ash;
+        }
+    }
+
+    /// Makes every grain of `from` in `cell` one of `to`.
+    pub fn turn(&mut self, cell: IVec2, from: Matter, to: Matter) {
+        let grains = self.column_mut(cell).grains.iter_mut().flatten();
+        for grain in grains.filter(|grain| grain.matter == from) {
+            grain.matter = to;
         }
     }
 
@@ -323,8 +336,10 @@ impl Lying {
     fn put(&mut self, grain: Grain, cell: IVec2) {
         let grains = &mut self.column_mut(cell).grains;
         if let Some(free) = grains.iter().position(Option::is_none) {
-            let is_water = |it: &Option<Grain>| it.is_some_and(|it| it.matter == Matter::Water);
-            let sinks_to = match grains.iter().position(is_water) {
+            let stays_on_top = |it: &Option<Grain>| {
+                it.is_some_and(|it| matches!(it.matter, Matter::Water | Matter::Ice))
+            };
+            let sinks_to = match grains.iter().position(stays_on_top) {
                 Some(surface) if grain.matter != Matter::Water => surface,
                 _ => free,
             };

@@ -21,6 +21,7 @@ const SPIT_RANGE: f32 = SPITTER_DISTANCE + 10.0;
 const SHOVING_ROUNDS: usize = 8;
 const NOTICED_WITHIN: f32 = 420.0;
 const SLOWED_PER_SECOND: f32 = 4.0;
+const GRIP_PER_SECOND: f32 = 1.2;
 const SLOWEST_THROWN: f32 = 40.0;
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
@@ -38,7 +39,7 @@ impl Plugin for EnemyPlugin {
                         wake.after(find_ways),
                         chase,
                         be_thrown,
-                        keep_apart.in_set(KeepApart),
+                        (slide, keep_apart).chain().in_set(KeepApart),
                     )
                         .chain()
                         .in_set(Step::Move),
@@ -72,6 +73,11 @@ pub struct WalkedFrom(pub Vec2);
 /// has come to a stop.
 #[derive(Component)]
 pub struct Thrown(pub Vec2);
+
+/// Gets going, turns and stops only slowly. Moves at this velocity, which follows the
+/// enemy's own steps.
+#[derive(Component)]
+pub struct Sliding(pub Vec2);
 
 /// Stands where it is until it is hurt or thrown or the player comes into its sight.
 #[derive(Component)]
@@ -259,6 +265,39 @@ fn be_thrown(
         if thrown.0.length() < SLOWEST_THROWN {
             commands.entity(enemy).remove::<Thrown>();
         }
+    }
+}
+
+fn slide(
+    time: Res<Time>,
+    level: Res<Level>,
+    mut enemies: Query<
+        (
+            &mut Transform,
+            &WalkedFrom,
+            &Radius,
+            &mut Sliding,
+            Has<Thrown>,
+        ),
+        Without<Asleep>,
+    >,
+) {
+    let seconds = time.delta_secs();
+    if seconds <= 0.0 {
+        return;
+    }
+    for (mut transform, walked_from, radius, mut sliding, is_thrown) in &mut enemies {
+        let from = walked_from.0;
+        let own = (transform.translation.truncate() - from) / seconds;
+        if is_thrown {
+            sliding.0 = own;
+            continue;
+        }
+        let follows = 1.0 - (-GRIP_PER_SECOND * seconds).exp();
+        let velocity = sliding.0.lerp(own, follows);
+        let at = level.walk(from, from + velocity * seconds, radius.0);
+        sliding.0 = (at - from) / seconds;
+        transform.translation = at.extend(transform.translation.z);
     }
 }
 

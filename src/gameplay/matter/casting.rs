@@ -1,11 +1,11 @@
-//! What spells that are made for matter do to it: the liquids and the embers they leave, and
-//! the wind that blows everything away.
+//! What spells that are made for matter do to it: the liquids and the embers they leave, the
+//! wind that blows everything away, and the frost that freezes water.
 
 use bevy::prelude::*;
 
 use super::{Grains, Matter, Throw, stirring::LEFT_FOR_BLASTS};
 use crate::gameplay::{
-    Step,
+    Phase, Step,
     arena::Level,
     combat::Radius,
     player::Player,
@@ -25,14 +25,30 @@ const EMBERS_ON_THE_WAY: Trail = Trail {
     per_unit: 0.3,
     within: 2.0,
 };
+const COLD_STAYS_FOR: f32 = 0.5;
 const CLEAR_OF_THE_PLAYER: f32 = 55.0;
 const SPILLED_BEYOND: f32 = 125.0;
 const NEAREST_SPILL: f32 = 100.0;
 
 pub fn cast(app: &mut App) {
-    app.add_observer(splash)
+    app.init_resource::<Cold>()
+        .add_observer(splash)
         .add_observer(blow_around)
-        .add_systems(Update, pass_over.in_set(Step::Fire));
+        .add_observer(freeze_around)
+        .add_observer(leave_cold.run_if(in_state(Phase::Fighting)))
+        .add_systems(Update, (pass_over, freeze_again).chain().in_set(Step::Fire))
+        .add_systems(OnExit(Phase::Fighting), |mut cold: ResMut<Cold>| {
+            cold.0.clear()
+        });
+}
+
+#[derive(Resource, Default)]
+struct Cold(Vec<ColdPlace>);
+
+struct ColdPlace {
+    at: Vec2,
+    radius: f32,
+    left: f32,
 }
 
 struct Trail {
@@ -99,6 +115,45 @@ fn blow_around(
     }
 }
 
+fn freeze_around(
+    added: On<Add<Projectile>>,
+    shots: Query<(&Transform, &Radius, &Projectile)>,
+    mut grains: ResMut<Grains>,
+) {
+    if let Ok((at, radius, projectile)) = shots.get(added.entity)
+        && projectile.shot().freezes
+    {
+        let at = at.translation.truncate();
+        grains.freeze(at, at, radius.0);
+    }
+}
+
+fn leave_cold(
+    ended: On<Remove<Projectile>>,
+    shots: Query<(&Transform, &Radius, &Projectile)>,
+    mut cold: ResMut<Cold>,
+) {
+    if let Ok((at, radius, projectile)) = shots.get(ended.entity)
+        && projectile.shot().freezes
+    {
+        cold.0.push(ColdPlace {
+            at: at.translation.truncate(),
+            radius: radius.0,
+            left: COLD_STAYS_FOR,
+        });
+    }
+}
+
+fn freeze_again(time: Res<Time>, mut cold: ResMut<Cold>, mut grains: ResMut<Grains>) {
+    cold.0.retain_mut(|place| {
+        place.left -= time.delta_secs();
+        if place.left <= 0.0 {
+            grains.freeze(place.at, place.at, place.radius);
+        }
+        place.left > 0.0
+    });
+}
+
 fn pass_over(
     shots: Query<(&Transform, &Radius, &Projectile)>,
     players: Query<&Transform, With<Player>>,
@@ -117,6 +172,9 @@ fn pass_over(
         }
         if shot.puddle.is_some_and(|it| it.of == Liquid::Oil) {
             grains.strew(&level, &OIL_ON_THE_WAY, from, to, player);
+        }
+        if shot.freezes {
+            grains.freeze(from, to, radius.0);
         }
         if shot.leaves_embers {
             grains.strew(&level, &EMBERS_ON_THE_WAY, from, to, player);
@@ -404,5 +462,37 @@ mod tests {
         let embers = places_of(&app, Matter::Ember);
         assert!(embers.len() > 40, "{}", embers.len());
         assert!(embers.iter().any(|at| at.x < 150.0));
+    }
+
+    #[test]
+    fn a_wand_of_water_flask_and_frost_shard_holds_most_of_a_crowd_that_walks_up() {
+        let mut app = playing((rules, WandPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            1.0 / 60.0,
+        )));
+        hold(
+            &mut app,
+            [Some(Spell::WaterFlask), Some(Spell::FrostShard), None],
+        );
+        let walker = Enemy {
+            speed: 60.0,
+            damage: 0.0,
+        };
+        for place in 0..9 {
+            let at = Vec2::new(
+                280.0 + 26.0 * (place / 3) as f32,
+                26.0 * (place % 3) as f32 - 26.0,
+            );
+            app.world_mut()
+                .spawn(enemy_of_kind(Kind::Grunt, walker, 200.0, at));
+        }
+        let mut most_held = 0;
+        for _ in 0..240 {
+            run_frames(&mut app, 1);
+            let mut crowd = app.world_mut().query::<&Enemy>();
+            let held = crowd.iter(app.world()).filter(|it| it.speed == 0.0).count();
+            most_held = most_held.max(held);
+        }
+        assert!(most_held >= 6, "{most_held}");
     }
 }
