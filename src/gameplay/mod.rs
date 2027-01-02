@@ -5,6 +5,8 @@ mod arena;
 pub mod autoplay;
 mod bag;
 mod bolt;
+mod boss;
+mod boss_readout;
 mod camera;
 mod combat;
 mod debug_start;
@@ -58,6 +60,7 @@ impl Plugin for GameplayPlugin {
         add_rules(app);
         app.add_plugins((
             arena::ArenaPlugin,
+            boss_readout::BossReadoutPlugin,
             camera::CameraPlugin,
             feedback::FeedbackPlugin,
             hud::HudPlugin,
@@ -119,6 +122,7 @@ fn add_rules(app: &mut App) {
     app.add_plugins((
         bag::BagPlugin,
         bolt::BoltPlugin,
+        boss::BossPlugin,
         combat::CombatPlugin,
         enemy::EnemyPlugin,
         gold::GoldPlugin,

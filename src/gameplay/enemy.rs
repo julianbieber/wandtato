@@ -8,6 +8,7 @@ use super::{
     Phase, Step,
     arena::Level,
     bolt::{self, bolt},
+    boss::Boss,
     combat::{Health, Hit, Killed, Radius, touching},
     player::Player,
     ways::{Ways, find_ways, keep_ways},
@@ -31,7 +32,7 @@ impl Plugin for EnemyPlugin {
             .add_systems(
                 Update,
                 (
-                    (wake.after(find_ways), chase, keep_apart)
+                    (wake.after(find_ways), chase, keep_apart.in_set(KeepApart))
                         .chain()
                         .in_set(Step::Move),
                     spit.in_set(Step::Fire),
@@ -40,6 +41,11 @@ impl Plugin for EnemyPlugin {
             );
     }
 }
+
+/// When enemies that overlap are pushed out of each other, the smaller one further.
+/// Whatever moves an enemy runs before it.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub struct KeepApart;
 
 /// A body that chases the player. Its [`Health`] is separate.
 #[derive(Component, Clone, Copy)]
@@ -72,6 +78,8 @@ pub enum Kind {
     Brute,
     /// Keeps its distance and shoots bolts, which deal its damage.
     Spitter,
+    /// Belongs into a complete [`boss`](super::boss::boss), which walks by rules of its own.
+    Boss,
 }
 
 /// What sets a [`Kind`] apart. Speed, health and damage are multiples of a grunt's.
@@ -79,7 +87,7 @@ pub struct Traits {
     pub speed: f32,
     pub health: f32,
     pub damage: f32,
-    radius: f32,
+    pub radius: f32,
     color: Color,
 }
 
@@ -113,6 +121,13 @@ impl Kind {
                 damage: 1.0,
                 radius: 12.0,
                 color: Color::srgb(0.46, 0.36, 0.5),
+            },
+            Kind::Boss => Traits {
+                speed: 0.5,
+                health: 12.0,
+                damage: 2.0,
+                radius: 48.0,
+                color: Color::srgb(0.56, 0.47, 0.45),
             },
         }
     }
@@ -184,7 +199,7 @@ fn chase(
             &Radius,
             Has<Spitter>,
         ),
-        Without<Asleep>,
+        (Without<Asleep>, Without<Boss>),
     >,
 ) {
     let target = player.translation.truncate();
@@ -453,6 +468,7 @@ mod tests {
         let [runner, grunt, brute, spitter] = looks;
         assert!(runner.0 < grunt.0);
         assert_eq!(brute.0, 2.0 * grunt.0);
+        assert_eq!(Kind::Boss.traits().radius, 4.0 * grunt.0);
         assert!(runner.1 != grunt.1 && grunt.1 != brute.1 && brute.1 != runner.1);
         assert!(
             [runner, grunt, brute]

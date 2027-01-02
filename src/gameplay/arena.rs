@@ -24,6 +24,7 @@ use super::{
 use crate::screens::Screen;
 
 pub const ARENA_SIZE: Vec2 = Vec2::new(3600.0, 1920.0);
+const ROOM_OF_THE_BOSS: Vec2 = Vec2::new(2400.0, 1500.0);
 const VISIBLE_BANK: f32 = 40.0;
 
 const LONGEST_STEP: f32 = 12.0;
@@ -85,6 +86,15 @@ impl Level {
         let deepest: Vec<Vec2> = level.rooms().iter().map(|room| room.deepest).collect();
         level.obstacles = scatter(seed, ARENA_SIZE, &deepest, |at| level.wall_clearance(at));
         level
+    }
+
+    /// One wide room around the origin with nothing in it, for the fight against the boss.
+    /// It looks a little different for every `seed`.
+    pub fn for_boss(seed: u64) -> Self {
+        Self {
+            maze: Some(Maze::single_room(seed, ARENA_SIZE, ABYSS, ROOM_OF_THE_BOSS)),
+            obstacles: Vec::new(),
+        }
     }
 
     #[cfg(test)]

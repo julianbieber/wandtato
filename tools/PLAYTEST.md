@@ -89,6 +89,7 @@ WANDTATO_WAVE=10 WANDTATO_GOLD=500 WANDTATO_IMMORTAL=1 tools/play start
 - **The break between waves, with something to spend:** start with gold and
   `WANDTATO_IMMORTAL=1`, click Play!, and `wait` until the countdown is over.
 - **The won screen:** the same with `WANDTATO_WAVE=10`.
+- **The boss:** `WANDTATO_WAVE=10`. He is there from the start, on the right of the player.
 - **The death screen:** a late wave without `WANDTATO_IMMORTAL`, standing still.
 
 ## Judging whether a run can be won

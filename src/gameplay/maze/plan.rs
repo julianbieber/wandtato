@@ -27,6 +27,7 @@ const LEAST_LOOPS_OF_FEW: usize = 1;
 const DEAD_ENDS_OF_FEW: usize = 2;
 
 const START_ROOM: f32 = 170.0;
+const CORNER_OF_A_SINGLE_ROOM: f32 = 0.42;
 const PILLARS: f32 = 0.7;
 const PILLAR: Range<f32> = 32.0..62.0;
 const AROUND_A_PILLAR: f32 = 95.0;
@@ -201,6 +202,27 @@ impl Plan {
             if plan.openness(Vec2::ZERO) >= START_ROOM {
                 return plan;
             }
+        }
+    }
+
+    /// A layout of one empty room without openings, which covers `size` around the origin,
+    /// the walls around it included.
+    pub fn single_room(seed: u64, size: Vec2) -> Self {
+        let mut dice = Dice(seed);
+        let ground = Rect::from_center_size(Vec2::ZERO, size);
+        let area = ground.inflate(-WALL / 2.0);
+        Self {
+            open: vec![Shape::Rounded {
+                area,
+                corner: area.size().min_element() * CORNER_OF_A_SINGLE_ROOM,
+            }],
+            pillars: Vec::new(),
+            bends: [dice.point(), dice.point()],
+            rooms: vec![PlannedRoom {
+                grounds: vec![ground],
+                openings: Vec::new(),
+            }],
+            openings: Vec::new(),
         }
     }
 

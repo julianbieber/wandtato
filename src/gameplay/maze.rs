@@ -30,7 +30,8 @@ pub struct Maze {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Room {
-    /// The place furthest from its openings that has some room around it.
+    /// The place furthest from its openings that has some room around it. Any such place
+    /// in a room without openings.
     pub deepest: Vec2,
     /// Whether it has a single opening.
     pub is_dead_end: bool,
@@ -49,6 +50,14 @@ impl Maze {
             .expect("some layout has all of its rooms connected")
     }
 
+    /// One empty room without openings around the origin. It covers `room`, the walls
+    /// around it included, and the rest of the ground is rock. `size` and `margin` are
+    /// those of [`Maze::new`].
+    pub fn single_room(seed: u64, size: Vec2, margin: f32, room: Vec2) -> Self {
+        Self::with_every_room(Plan::single_room(seed, room), size, margin)
+            .expect("a single room is connected")
+    }
+
     fn with_every_room(plan: Plan, size: Vec2, margin: f32) -> Option<Self> {
         let mut maze = Self::solid(size, margin);
         maze.dig(&plan);
@@ -64,7 +73,7 @@ impl Maze {
         Some(maze)
     }
 
-    /// The rooms of a maze made by [`Maze::new`].
+    /// The rooms of a maze made by [`Maze::new`] or [`Maze::single_room`].
     pub fn rooms(&self) -> &[Room] {
         &self.rooms
     }

@@ -207,6 +207,9 @@ fn show_obstacles(
     for before in &shown {
         commands.entity(before).despawn();
     }
+    if level.obstacles().is_empty() {
+        return;
+    }
     commands.spawn((
         DespawnOnExit(Screen::Gameplay),
         Shown,

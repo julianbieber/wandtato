@@ -13,6 +13,7 @@ use bevy::{
 use super::{
     Pause, Step,
     bolt::Bolt,
+    boss::Boss,
     combat::Radius,
     enemy::Kind,
     gold::GoldPiece,
@@ -75,6 +76,7 @@ impl Plugin for LooksPlugin {
         embedded_asset!(app, "looks/runner.png");
         embedded_asset!(app, "looks/brute.png");
         embedded_asset!(app, "looks/spitter.png");
+        embedded_asset!(app, "looks/boss.png");
         embedded_asset!(app, "looks/player.png");
         embedded_asset!(app, "looks/glow.png");
         embedded_asset!(app, "looks/spark.png");
@@ -105,6 +107,7 @@ struct Pictures {
     runner: Handle<Image>,
     brute: Handle<Image>,
     spitter: Handle<Image>,
+    boss: Handle<Image>,
     player: Handle<Image>,
     glow: Handle<Image>,
     spark: Handle<Image>,
@@ -123,6 +126,7 @@ impl FromWorld for Pictures {
             runner: load_embedded_asset!(assets, "looks/runner.png"),
             brute: load_embedded_asset!(assets, "looks/brute.png"),
             spitter: load_embedded_asset!(assets, "looks/spitter.png"),
+            boss: load_embedded_asset!(assets, "looks/boss.png"),
             player: load_embedded_asset!(assets, "looks/player.png"),
             glow: load_embedded_asset!(assets, "looks/glow.png"),
             spark: load_embedded_asset!(assets, "looks/spark.png"),
@@ -142,6 +146,7 @@ impl Pictures {
             Kind::Runner => &self.runner,
             Kind::Brute => &self.brute,
             Kind::Spitter => &self.spitter,
+            Kind::Boss => &self.boss,
         }
         .clone()
     }
@@ -264,6 +269,24 @@ fn look(kind: Kind) -> Look {
                 apart: 0.44,
                 size: [22.0, 22.0],
             }],
+        },
+        Kind::Boss => Look {
+            layer: 0.35,
+            stride: 30.0,
+            sway: 0.05,
+            eye_color: LinearRgba::rgb(2.4, 0.5, 2.8),
+            eyes: &[
+                EyePair {
+                    ahead: 0.62,
+                    apart: 0.22,
+                    size: [20.0, 20.0],
+                },
+                EyePair {
+                    ahead: 0.5,
+                    apart: 0.42,
+                    size: [15.0, 15.0],
+                },
+            ],
         },
     }
 }
@@ -477,16 +500,24 @@ fn picture_of(step: f32, radius: f32) -> Rect {
 
 fn walk(
     time: Res<Time>,
-    mut bodies: Query<(&mut Transform, &mut Sprite, &mut Gait, &Radius, Has<Player>)>,
+    mut bodies: Query<(
+        &mut Transform,
+        &mut Sprite,
+        &mut Gait,
+        &Radius,
+        Has<Player>,
+        Option<&Boss>,
+    )>,
 ) {
     let prey = bodies
         .iter()
-        .find_map(|(at, .., is_player)| is_player.then(|| at.translation.truncate()));
-    for (mut transform, mut sprite, mut gait, radius, is_player) in &mut bodies {
+        .find_map(|(at, .., is_player, _)| is_player.then(|| at.translation.truncate()));
+    for (mut transform, mut sprite, mut gait, radius, is_player, boss) in &mut bodies {
         let at = transform.translation.truncate();
         let moved = gait.walk_to(at);
-        let ahead = match prey {
-            Some(prey) if !is_player => prey - at,
+        let ahead = match (boss.and_then(Boss::charge), prey) {
+            (Some(charge), _) => charge,
+            (None, Some(prey)) if !is_player => prey - at,
             _ => moved,
         };
         gait.turn(ahead, TURN_SPEED * time.delta_secs());
@@ -571,7 +602,13 @@ mod tests {
         testing::{FRAME, playing, run_frames},
     };
 
-    const KINDS: [Kind; 4] = [Kind::Grunt, Kind::Runner, Kind::Brute, Kind::Spitter];
+    const KINDS: [Kind; 5] = [
+        Kind::Grunt,
+        Kind::Runner,
+        Kind::Brute,
+        Kind::Spitter,
+        Kind::Boss,
+    ];
     const FAR: Vec2 = Vec2::new(500.0, 0.0);
 
     fn image_assets(app: &mut App) {
@@ -660,6 +697,7 @@ mod tests {
             (include_bytes!("looks/runner.png").as_slice(), 9.0),
             (include_bytes!("looks/brute.png").as_slice(), 24.0),
             (include_bytes!("looks/spitter.png").as_slice(), 12.0),
+            (include_bytes!("looks/boss.png").as_slice(), 48.0),
             (include_bytes!("looks/player.png").as_slice(), 16.0),
         ] {
             let picture = picture(bytes);
