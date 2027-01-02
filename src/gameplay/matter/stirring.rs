@@ -73,7 +73,12 @@ fn stir_along(
 }
 
 impl Grains {
-    pub(super) fn blow_away(&mut self, level: &Level, centre: Vec2, reach: f32) {
+    pub(super) fn reached_by_a_blast(
+        &self,
+        level: &Level,
+        centre: Vec2,
+        reach: f32,
+    ) -> Vec<(IVec2, Vec2)> {
         let free: [f32; SECTORS] = std::array::from_fn(|sector| {
             let direction = Vec2::from_angle((sector as f32 + 0.5) * TAU / SECTORS as f32);
             level
@@ -88,7 +93,11 @@ impl Grains {
             })
             .collect();
         reached.sort_by(|(_, a), (_, b)| a.length_squared().total_cmp(&b.length_squared()));
-        for (cell, off) in reached {
+        reached
+    }
+
+    pub(super) fn blow_away(&mut self, level: &Level, centre: Vec2, reach: f32) {
+        for (cell, off) in self.reached_by_a_blast(level, centre, reach) {
             for _ in 0..self.lying.column(cell).height() {
                 self.lift(cell, centre + off, |matter, dice| {
                     let goal = reach * dice.between(NEAREST_RIM, FARTHEST_RIM);

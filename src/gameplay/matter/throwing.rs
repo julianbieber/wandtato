@@ -110,6 +110,7 @@ fn blow_up(
         return;
     };
     let blast = explosion.blast;
+    grains.boil_in_a_blast(&level, at.translation.truncate(), blast);
     for (matter, per_blast, outward, rise) in [
         (Matter::Earth, EARTH_PER_BLAST, 3.9, 170.0),
         (Matter::Chip, CHIPS_PER_BLAST, 6.0, 190.0),

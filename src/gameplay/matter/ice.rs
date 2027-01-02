@@ -1,4 +1,4 @@
-//! How water on the ground turns to ice, and ice to water again.
+//! How water on the ground turns to ice, and ice by itself to water again.
 
 use bevy::prelude::*;
 

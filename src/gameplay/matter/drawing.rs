@@ -1,5 +1,5 @@
-//! Shows loose matter: what lies near the camera as part of the ground, what flies below the
-//! bodies, and what glows above the darkness.
+//! Shows loose matter: what lies near the camera as part of the ground, what flies and steams
+//! below the bodies, and what glows above the darkness.
 
 use std::f32::consts::TAU;
 
@@ -19,6 +19,7 @@ use super::{
     Flying, Grains, Matter,
     arcs::Arcs,
     lying::{CELL, CHUNK, Changes, Column, HIGHEST, Lying, cell_at, centre_of},
+    steam::Puff,
 };
 use crate::{
     gameplay::{
@@ -67,6 +68,15 @@ const ARC_GLOW: Vec4 = Vec4::new(1.0, 0.85, 0.25, 0.3);
 const ARC_CORE: Vec4 = Vec4::new(1.0, 1.0, 0.85, 1.0);
 const ARC_GLOW_WIDTH: f32 = 6.0;
 const ARC_WIDTH: f32 = 1.8;
+
+const STEAM: Vec3 = Vec3::new(1.35, 1.8, 2.6);
+const STEAM_OPACITY: f32 = 0.32;
+const STEAM_APPEARS_OVER: f32 = 0.06;
+const STEAM_CLEARS_FROM: f32 = 0.65;
+const WISPS: usize = 3;
+const WISP_REACH: f32 = 0.95;
+const WISP_SWAY: f32 = 0.6;
+const WISP_CORNERS: usize = 12;
 
 pub fn draw(app: &mut App) {
     embedded_asset!(app, "matter.wesl");
@@ -374,6 +384,11 @@ fn draw_flying(
     let view = view.inflate(LONGEST_STREAK);
     let mut dull = Quads::default();
     let mut bright = Quads::default();
+    for puff in grains.steam.thick() {
+        if view.inflate(2.0 * puff.reach()).contains(puff.at) {
+            dull.add_puff(puff, time.seconds);
+        }
+    }
     let is_covered = |at: Vec2| {
         bodies.iter().any(|(body, radius)| {
             body.translation.truncate().distance_squared(at) < radius.0 * radius.0
@@ -536,6 +551,38 @@ impl Quads {
             ] {
                 self.corners.push(corner.extend(0.0).to_array());
                 self.colors.push(color.extend(opacity).to_array());
+            }
+        }
+    }
+
+    fn add_puff(&mut self, puff: &Puff, seconds: f32) {
+        let phase = (puff.at.dot(Vec2::new(12.9898, 78.233)).sin() * 43758.547).fract() * TAU;
+        let faded = puff.faded();
+        let appeared = (faded / STEAM_APPEARS_OVER).min(1.0);
+        let left = ((1.0 - faded) / (1.0 - STEAM_CLEARS_FROM)).clamp(0.0, 1.0);
+        let strength = STEAM_OPACITY * appeared * left;
+        for wisp in 0..WISPS {
+            let turn = phase + wisp as f32 * TAU / WISPS as f32;
+            let sway = turn + seconds * (0.5 + 0.13 * wisp as f32);
+            let at = puff.at + Vec2::from_angle(sway) * puff.reach() * WISP_SWAY;
+            let swell = 0.5 + 0.5 * (seconds * 1.7 + 5.0 * turn).sin();
+            let reach = puff.reach() * WISP_REACH * (0.6 + 0.4 * swell) * (0.5 + 0.5 * appeared);
+            let thickness = (1.0 - swell).powi(2).max(0.15);
+            self.add_soft_disc(at, reach, STEAM.extend(strength * thickness));
+        }
+    }
+
+    fn add_soft_disc(&mut self, at: Vec2, reach: f32, color: Vec4) {
+        let rim = |corner: usize| {
+            at + Vec2::from_angle(corner as f32 * TAU / WISP_CORNERS as f32) * reach
+        };
+        let clear = color.with_w(0.0);
+        for first in (0..WISP_CORNERS).step_by(2) {
+            self.corners.push(at.extend(0.0).to_array());
+            self.colors.push(color.to_array());
+            for corner in first..=first + 2 {
+                self.corners.push(rim(corner).extend(0.0).to_array());
+                self.colors.push(clear.to_array());
             }
         }
     }

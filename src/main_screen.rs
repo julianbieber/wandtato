@@ -61,11 +61,12 @@ const HELP: [(&str, &str); 9] = [
          out and lets none across. They wade through it at half their speed, and you do not.",
     ),
     (
-        "Ice and lightning",
+        "Ice, lightning and steam",
         "A Frost shard turns water to ice. Whoever stands in it is held for a moment, all but \
-         the boss, and they slide on it afterwards. You do neither. Ice thaws after a while, \
-         and at once where fire reaches it. Lightning that meets water hurts all of them in the \
-         same puddle, and you never. It does not run through ice.",
+         the boss, and they slide on it afterwards. Lightning that meets water, but not ice, hurts \
+         all of them in the same puddle. Where fire, embers or an explosion meet water or ice, \
+         both are gone and steam rises. It hurts them, and no spitter spits through it. None of \
+         this harms you.",
     ),
     (
         "Cast order",

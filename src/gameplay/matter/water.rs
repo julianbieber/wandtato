@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn fire_and_embers_that_fall_into_water_are_ash_at_once() {
+    fn fire_and_embers_that_fall_into_water_are_ash_at_once_and_the_water_is_gone() {
         for matter in [Matter::Fire, Matter::Ember] {
             let mut app = fight();
             let at = Vec2::new(300.0, 0.0);
@@ -404,12 +404,9 @@ mod tests {
             lay(&mut app, matter, at, Vec2::splat(10.0));
             run_frames(&mut app, 1);
             assert!(grains(&app).glowing.is_empty(), "{matter:?}");
-            let mut lying = app.world_mut().resource_mut::<Grains>();
-            let column = lying.lying.column(cell_at(at));
-            assert_eq!(column.height(), 3);
-            lying.lying.lift(cell_at(at));
-            let below = lying.lying.column(cell_at(at)).top().unwrap().matter;
-            assert_eq!(below, Matter::Ash);
+            let column = grains(&app).lying.column(cell_at(at));
+            assert_eq!(column.height(), 2);
+            assert_eq!(column.top().unwrap().matter, Matter::Ash);
             assert!(centre_of(cell_at(at)).distance(at) < 2.0);
         }
     }
@@ -571,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn ice_thaws_to_water_by_itself_and_at_once_where_fire_reaches_it() {
+    fn ice_thaws_to_water_by_itself_and_is_gone_at_once_where_fire_reaches_it() {
         let mut app = fight();
         let at = Vec2::new(300.0, 0.0);
         lay(&mut app, Matter::Water, at, Vec2::splat(30.0));
@@ -580,15 +577,16 @@ mod tests {
         assert!(icy_within(&app, at, 28.0) > 0.99);
         lay(&mut app, Matter::Ember, at, Vec2::splat(10.0));
         run_frames(&mut app, 1);
-        assert_eq!(wet_within(&app, at, 8.0), 1.0);
+        assert_eq!(icy_within(&app, at, 8.0), 0.0);
+        assert_eq!(wet_within(&app, at, 8.0), 0.0);
         assert!(grains(&app).glowing.is_empty());
         assert!(icy_within(&app, at + 20.0 * Vec2::X, 6.0) > 0.99);
         run_frames(&mut app, 35);
-        assert_eq!(wet_within(&app, at, 28.0), 1.0);
+        assert_eq!(wet_within(&app, at + 20.0 * Vec2::X, 6.0), 1.0);
     }
 
     #[test]
-    fn fire_beside_ice_thaws_its_rim_and_does_not_cross_it() {
+    fn fire_beside_ice_eats_into_its_rim_and_does_not_cross_it() {
         let mut app = fight();
         let at = Vec2::new(300.0, 0.0);
         lay(&mut app, Matter::Oil, at, Vec2::new(100.0, 20.0));
@@ -596,12 +594,12 @@ mod tests {
         freeze_at(&mut app, at);
         let start = at - 50.0 * Vec2::X;
         lay(&mut app, Matter::Ember, start, Vec2::new(4.0, 20.0));
-        let mut has_thawed = false;
+        let rim = at - 28.0 * Vec2::X;
+        assert!(icy_within(&app, rim, 2.0) > 0.99);
         for _ in 0..40 {
             run_frames(&mut app, 1);
-            has_thawed |= wet_within(&app, at - 28.0 * Vec2::X, 2.0) > 0.5;
             assert_eq!(burning_near(&app, 380.0, 20.0), 0);
         }
-        assert!(has_thawed);
+        assert_eq!(icy_within(&app, rim, 2.0), 0.0);
     }
 }

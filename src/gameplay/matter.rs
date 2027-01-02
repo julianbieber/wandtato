@@ -10,6 +10,7 @@ mod ice;
 mod lying;
 mod shining;
 mod shock;
+mod steam;
 mod stirring;
 mod throwing;
 mod water;
@@ -23,6 +24,7 @@ use bevy::{
 
 use super::{Phase, Step, arena::Level, levels::open_level, meadow::Meadow};
 use lying::Lying;
+use steam::Steam;
 
 const MOST_IN_THE_AIR: usize = 10_000;
 const MOST_AT_REST: usize = 40_000;
@@ -47,7 +49,8 @@ const LOOSENESS: f32 = 0.13;
 /// water, drop embers, blow matter away and freeze water to ice. Grows the grass of every
 /// level, lets fire spread and hurts who stands in it, slows enemies that stand in water, and
 /// holds them where it freezes and lets them slide on ice. Lets lightning run through water,
-/// where it hurts them.
+/// where it hurts them. Boils water and ice away where fire, embers and explosions meet them,
+/// and hurts enemies in the steam.
 pub struct MatterPlugin;
 
 impl Plugin for MatterPlugin {
@@ -61,6 +64,7 @@ impl Plugin for MatterPlugin {
             fire::burn,
             water::wade,
             shock::shock,
+            steam::scald,
         ));
     }
 }
@@ -356,6 +360,7 @@ pub struct Grains {
     frozen: HashMap<IVec2, f32>,
     just_frozen: HashSet<IVec2>,
     lying: Lying,
+    steam: Steam,
     dice: Dice,
 }
 
@@ -394,6 +399,7 @@ impl Grains {
 
     fn pass(&mut self, seconds: f32, level: &Level) {
         self.thaw(seconds);
+        self.steam.pass(seconds);
         let Self {
             flying,
             glowing,
@@ -422,19 +428,22 @@ impl Grains {
             }
             false
         });
+        let mut boiling = Vec::new();
         glowing.retain_mut(|it| {
             it.heat -= seconds / it.matter.glows_for().unwrap_or(f32::EPSILON);
-            if lying.column(it.cell).is_icy() {
-                lying.turn(it.cell, Matter::Ice, Matter::Water);
+            let meets_water = lying.column(it.cell).is_wet_or_icy();
+            if meets_water {
+                boiling.push(it.cell);
             }
-            let is_out = it.heat <= 0.0 || lying.column(it.cell).is_wet();
+            let is_out = it.heat <= 0.0 || meets_water;
             if is_out {
                 lying.turn_to_ash(it.cell, it.matter);
             }
             !is_out
         });
-        while lying.removable() > MOST_AT_REST {
-            lying.remove_oldest();
+        self.boil_around(&boiling);
+        while self.lying.removable() > MOST_AT_REST {
+            self.lying.remove_oldest();
         }
         self.spread_fire(seconds);
         self.slide_apart(level);
@@ -512,6 +521,7 @@ impl Grains {
         self.glowing.clear();
         self.frozen.clear();
         self.just_frozen.clear();
+        self.steam.clear();
         self.lying.clear();
     }
 }
