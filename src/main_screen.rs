@@ -53,11 +53,12 @@ const HELP: [(&str, &str); 8] = [
          corner shows where you have been, and openings you have not taken are bright.",
     ),
     (
-        "Fire",
+        "Fire and water",
         "Dead grass burns, and so do the slime that spitters leave and the oil from a flask, \
          which burns hottest. An explosion or a glowing ember sets it alight, and the fire \
          runs on until only ash is left. It hurts everything that stands in it, you included. \
-         Let them follow you around it.",
+         Let them follow you around it. Water, which is blue and comes from a flask, puts fire \
+         out and lets none across. They wade through it at half their speed, and you do not.",
     ),
     (
         "Cast order",
@@ -110,7 +111,8 @@ const GLOSSARY: [(&str, &str, &str); 9] = [
         "Projectile",
         "A spell that flies at the enemy. Spark is fast and weak. Bomb is slow, and its \
          explosion hurts every enemy around the hit. Oil flask hardly hurts, but what it \
-         spills burns. Gust hurts nobody: it blows the ground around you free and throws \
+         spills burns. Water flask hardly hurts either: its puddle puts out fire and slows who \
+         follows you. Gust hurts nobody: it blows the ground around you free and throws \
          all but the heaviest enemies back.",
     ),
     (

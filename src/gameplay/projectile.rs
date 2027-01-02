@@ -12,7 +12,7 @@ use super::{
     enemy::{Enemy, Kind, Thrown, WalkedFrom},
     light::Light,
     player::Player,
-    spell::Shot,
+    spell::{Liquid, Puddle, Shot},
 };
 
 const SHOT_SPACING: f32 = 14.0;
@@ -21,6 +21,7 @@ const TURN_PER_SECOND: f32 = 5.0;
 const EXPLOSION_TIME: Duration = Duration::from_millis(200);
 const COLOR: Color = Color::srgb(1.0, 0.9, 0.4);
 const COLOR_OF_OIL: Color = Color::srgb(0.9, 0.5, 0.15);
+const COLOR_OF_WATER: Color = Color::srgb(0.2, 0.5, 0.95);
 const COLOR_OF_WIND: Color = Color::srgb(0.35, 0.42, 0.5);
 const BLOWN_AT: f32 = 620.0;
 const REACH: f32 = 90.0;
@@ -130,14 +131,13 @@ impl Explosion {
     }
 }
 
-/// Triggered wherever a shot full of oil hits something.
+/// Triggered wherever a flask hits something.
 #[derive(Event)]
 pub struct Splash {
     pub at: Vec2,
     /// Where the shot was flying, as a unit vector.
     pub heading: Vec2,
-    /// How far from `at` the oil gets.
-    pub reach: f32,
+    pub puddle: Puddle,
 }
 
 /// A complete projectile to spawn at `position`, lasting until it is spent on an enemy
@@ -158,10 +158,12 @@ pub fn projectile(projectile: Projectile, position: Vec2) -> impl Bundle {
 fn color_of(shot: &Shot) -> Color {
     if shot.gust > 0.0 {
         COLOR_OF_WIND
-    } else if shot.puddle > 0.0 {
-        COLOR_OF_OIL
     } else {
-        COLOR
+        match shot.puddle.map(|puddle| puddle.of) {
+            Some(Liquid::Oil) => COLOR_OF_OIL,
+            Some(Liquid::Water) => COLOR_OF_WATER,
+            None => COLOR,
+        }
     }
 }
 
@@ -358,11 +360,11 @@ fn land(
     } else if let Some(entity) = impact.enemy {
         commands.trigger(Hit { entity, damage });
     }
-    if projectile.shot.puddle > 0.0 {
+    if let Some(puddle) = projectile.shot.puddle {
         commands.trigger(Splash {
             at: impact.at,
             heading: projectile.velocity.normalize_or(Vec2::X),
-            reach: projectile.shot.puddle,
+            puddle,
         });
     }
 
@@ -376,7 +378,7 @@ fn land(
         .on_hit
         .iter()
         .cloned()
-        .partition(|shot| shot.blast > 0.0 || shot.puddle > 0.0);
+        .partition(|shot| shot.blast > 0.0 || shot.puddle.is_some());
     release(flying, impact.at, direction, level, commands);
     for shot in bursting {
         let mut burst = Projectile::new(shot, direction);
@@ -474,7 +476,7 @@ mod tests {
         pierces: 0,
         bounces: 0,
         homing: false,
-        puddle: 0.0,
+        puddle: None,
         gust: 0.0,
         leaves_embers: false,
         on_hit: Vec::new(),
@@ -789,6 +791,8 @@ mod tests {
         for (spells, bursts, damage) in [
             (&[Spell::OilFlask][..], 1, 2.0),
             (&[Spell::TriggerSpark, Spell::OilFlask], 1, 12.0),
+            (&[Spell::WaterFlask], 1, 2.0),
+            (&[Spell::TriggerSpark, Spell::WaterFlask], 1, 12.0),
             (&[Spell::Pierce, Spell::OilFlask], 2, 2.0),
         ] {
             let mut app = playing((CombatPlugin, ProjectilePlugin));

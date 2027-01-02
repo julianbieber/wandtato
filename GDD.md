@@ -28,6 +28,7 @@ rather than finished weapons.
 | Spark | projectile | fast, cheap, low damage |
 | Bomb | projectile | slow, explodes on hit |
 | Oil flask | projectile | drips oil on its way and bursts into a puddle of it, hurts little by itself |
+| Water flask | projectile | bursts into a puddle of water, which puts out fire and slows enemies, hurts little by itself |
 | Gust | projectile | blows matter and light enemies away from the player, hurts nobody |
 | Double cast | multicast | casts the next two spells together |
 | Triple cast | multicast | casts the next three spells together |
@@ -38,12 +39,13 @@ rather than finished weapons.
 | Fire trail | modifier | next projectile drops embers on its way |
 | Trigger spark | trigger | on hit, casts the next spell from the impact |
 
-Three of them are made for matter. Oil flask lays oil between the player and a crowd, the
+Four of them are made for matter. Oil flask lays oil between the player and a crowd, the
 embers of a Fire trail light it, and a Gust clears the ground around the player of
 everything that lies there, fire included, and throws it where it flies. Neither oil nor
 embers fall right beside the player: a flask that bursts there spills beyond what it hit.
-Grunts, runners and spitters are light: a Gust takes them along and flies on. Brutes and
-the boss stand firm and stop it.
+A Water flask lays a puddle between the player and a crowd or cuts a gap into a fire. It
+bursts where it hits, beside the player too. Grunts, runners and spitters are light: a
+Gust takes them along and flies on. Brutes and the boss stand firm and stop it.
 
 ## Controls
 
@@ -85,7 +87,7 @@ heap up where they stop. They lie in the dark like the ground until the wave end
 ground shows where the fighting was. Embers glow until they are ash. What lies there stays
 loose: a blast blows it out into a rim around a crater, whoever walks through a heap leaves
 a track, a shot flying low over one raises a little of it, and a heap dug too steep slides
-apart. Slime, oil and grass cling to the ground: only a blast or a Gust moves them. Matter must not hide
+apart. Slime, oil, water and grass cling to the ground: only a blast or a Gust moves them. Matter must not hide
 bodies, shots, gold or numbers.
 
 Some matter burns. Dead grass grows in patches in every level, one of them near the start,
@@ -98,6 +100,13 @@ black and comes only from an Oil flask, burns twice as long as slime, and while 
 it costs 10 health instead of 6. Fire is the only thing with flames that stand up from the
 ground, it lights what is around it, and its flames are drawn over the bodies in it, but so
 thinly there that each body can still be seen. Nothing sets the ground alight by itself.
+
+Water comes only from a Water flask and is blue in any light, so that it is told apart from
+oil, slime and the ground. It always lies on top: whatever falls into it sinks. So it puts out
+what burns where it lands, no fuel in it catches fire, and fire does not get across. It stays
+until the wave ends or a blast or a Gust moves it. Enemies of every kind walk at half their
+speed in it, the boss too, but his charge is as fast as ever, so that the red lane holds true.
+The player is not slowed.
 
 ## Audio
 

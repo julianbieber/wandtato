@@ -19,6 +19,7 @@ use super::{
     gold::GoldPiece,
     player::Player,
     projectile::{Explosion, Projectile},
+    spell::Liquid,
 };
 
 const PIXELS_PER_UNIT: f32 = 2.0;
@@ -83,7 +84,8 @@ impl Plugin for LooksPlugin {
         embedded_asset!(app, "looks/glow.png");
         embedded_asset!(app, "looks/spark.png");
         embedded_asset!(app, "looks/bomb.png");
-        embedded_asset!(app, "looks/flask.png");
+        embedded_asset!(app, "looks/oil_flask.png");
+        embedded_asset!(app, "looks/water_flask.png");
         embedded_asset!(app, "looks/gust.png");
         embedded_asset!(app, "looks/bolt.png");
         embedded_asset!(app, "looks/coin.png");
@@ -116,7 +118,8 @@ struct Pictures {
     glow: Handle<Image>,
     spark: Handle<Image>,
     bomb: Handle<Image>,
-    flask: Handle<Image>,
+    oil_flask: Handle<Image>,
+    water_flask: Handle<Image>,
     gust: Handle<Image>,
     bolt: Handle<Image>,
     coin: Handle<Image>,
@@ -137,7 +140,8 @@ impl FromWorld for Pictures {
             glow: load_embedded_asset!(assets, "looks/glow.png"),
             spark: load_embedded_asset!(assets, "looks/spark.png"),
             bomb: load_embedded_asset!(assets, "looks/bomb.png"),
-            flask: load_embedded_asset!(assets, "looks/flask.png"),
+            oil_flask: load_embedded_asset!(assets, "looks/oil_flask.png"),
+            water_flask: load_embedded_asset!(assets, "looks/water_flask.png"),
             gust: load_embedded_asset!(assets, "looks/gust.png"),
             bolt: load_embedded_asset!(assets, "looks/bolt.png"),
             coin: load_embedded_asset!(assets, "looks/coin.png"),
@@ -394,10 +398,12 @@ fn dress_projectile(
         (&pictures.bomb, BOMB_LENGTH)
     } else if projectile.shot().gust > 0.0 {
         (&pictures.gust, GUST_LENGTH)
-    } else if projectile.shot().puddle > 0.0 {
-        (&pictures.flask, FLASK_LENGTH)
     } else {
-        (&pictures.spark, SPARK_LENGTH)
+        match projectile.shot().puddle.map(|puddle| puddle.of) {
+            Some(Liquid::Oil) => (&pictures.oil_flask, FLASK_LENGTH),
+            Some(Liquid::Water) => (&pictures.water_flask, FLASK_LENGTH),
+            None => (&pictures.spark, SPARK_LENGTH),
+        }
     };
     sprite.image = picture.clone();
     sprite.color = Color::WHITE;
@@ -786,7 +792,14 @@ mod tests {
         for (bytes, length) in [
             (include_bytes!("looks/spark.png").as_slice(), SPARK_LENGTH),
             (include_bytes!("looks/bomb.png").as_slice(), BOMB_LENGTH),
-            (include_bytes!("looks/flask.png").as_slice(), FLASK_LENGTH),
+            (
+                include_bytes!("looks/oil_flask.png").as_slice(),
+                FLASK_LENGTH,
+            ),
+            (
+                include_bytes!("looks/water_flask.png").as_slice(),
+                FLASK_LENGTH,
+            ),
             (include_bytes!("looks/gust.png").as_slice(), GUST_LENGTH),
             (include_bytes!("looks/bolt.png").as_slice(), BOLT_LENGTH),
         ] {
@@ -833,7 +846,12 @@ mod tests {
     fn every_shot_and_bolt_and_gold_each_have_a_picture_of_their_own() {
         let mut app = fight();
         let mut images = Vec::new();
-        for spell in [Spell::Spark, Spell::OilFlask, Spell::Gust] {
+        for spell in [
+            Spell::Spark,
+            Spell::OilFlask,
+            Spell::WaterFlask,
+            Spell::Gust,
+        ] {
             let shot = cast(&mut app, spell, FAR, Vec2::X);
             let image = sprite(&app, shot).image.clone();
             assert!(!images.contains(&image));

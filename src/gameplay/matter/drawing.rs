@@ -41,6 +41,7 @@ const MOST_KINDS: usize = 16;
 const _: () = assert!(HIGHEST < HEIGHTS as usize && Matter::ALL.len() <= MOST_KINDS);
 
 const DULLED_AT_REST: f32 = 0.5;
+const BLUE_IN_ANY_LIGHT: f32 = 0.8;
 
 const STREAK_TIME: f32 = 0.022;
 const LONGEST_STREAK: f32 = 9.0;
@@ -243,7 +244,11 @@ fn spawn_pictures(
     let mut colors_at_rest = [Vec4::ZERO; MOST_KINDS];
     for matter in Matter::ALL {
         let color = LinearRgba::from(matter.traits().color) * DULLED_AT_REST;
-        colors_at_rest[matter as usize] = color.to_vec4();
+        let keeps_color = match matter {
+            Matter::Water => BLUE_IN_ANY_LIGHT,
+            _ => 0.0,
+        };
+        colors_at_rest[matter as usize] = color.to_vec3().extend(keeps_color);
     }
     commands.spawn((
         DespawnOnExit(Screen::Gameplay),
