@@ -63,7 +63,8 @@ impl Changes {
     }
 }
 
-/// The grains of one cell, from the ground up. The lowest has lain there longest.
+/// The grains of one cell, from the ground up. The lowest has lain there longest, but for
+/// water, which is always on top.
 #[derive(Clone, Copy, Default)]
 pub struct Column {
     grains: [Option<Grain>; HIGHEST],
@@ -77,6 +78,11 @@ impl Column {
 
     pub fn top(&self) -> Option<Grain> {
         self.grains.iter().flatten().last().copied()
+    }
+
+    /// Whether water lies here.
+    pub fn is_wet(&self) -> bool {
+        self.top().is_some_and(|it| it.matter == Matter::Water)
     }
 
     /// Whether fire burns here that nothing smothers.
@@ -142,7 +148,7 @@ impl Lying {
         std::mem::take(&mut self.changed)
     }
 
-    /// Lays `grain` down at `at`, or where it rolls from there because the place is
+    /// Lays `grain` down at `at`, beneath any water there, or where it rolls from there because the place is
     /// taken: downhill, towards `heading` where it is equally steep, and off the top of a
     /// heap that is as high as can be. Returns the cell it
     /// came to lie in, or `None` if there was room nowhere near.
@@ -183,7 +189,8 @@ impl Lying {
         })
     }
 
-    /// Lays `grain` on top of what lies in `cell`, if there is room, without letting it roll.
+    /// Lays `grain` on top of what lies in `cell`, but beneath any water, if there is room,
+    /// without letting it roll.
     pub fn grow(&mut self, grain: Grain, cell: IVec2) {
         self.put(grain, cell);
     }
@@ -314,13 +321,15 @@ impl Lying {
     }
 
     fn put(&mut self, grain: Grain, cell: IVec2) {
-        let free = self
-            .column_mut(cell)
-            .grains
-            .iter_mut()
-            .find(|place| place.is_none());
-        if let Some(free) = free {
-            *free = Some(grain);
+        let grains = &mut self.column_mut(cell).grains;
+        if let Some(free) = grains.iter().position(Option::is_none) {
+            let is_water = |it: &Option<Grain>| it.is_some_and(|it| it.matter == Matter::Water);
+            let sinks_to = match grains.iter().position(is_water) {
+                Some(surface) if grain.matter != Matter::Water => surface,
+                _ => free,
+            };
+            grains[free] = Some(grain);
+            grains[sinks_to..=free].rotate_right(1);
             self.count += 1;
             if grain.matter == Matter::Grass {
                 self.grass += 1;
@@ -431,5 +440,28 @@ mod tests {
         }
         lying.remove_oldest();
         assert_eq!(lying.column(chip).height(), 0);
+    }
+
+    #[test]
+    fn whatever_falls_into_water_sinks_beneath_it() {
+        let cell = IVec2::ZERO;
+        for matter in Matter::ALL {
+            let mut lying = Lying::default();
+            for laid in [Matter::Earth, Matter::Water, Matter::Water, matter] {
+                lying.grow(grain(laid), cell);
+            }
+            assert!(lying.column(cell).is_wet(), "{matter:?}");
+            lying.lift(cell);
+            lying.lift(cell);
+            assert_eq!(lying.column(cell).is_wet(), matter == Matter::Water);
+            let left = if matter == Matter::Water {
+                [Some(Matter::Water), Some(Matter::Earth)]
+            } else {
+                [Some(matter), Some(Matter::Earth)]
+            };
+            let lifted = [(); 2].map(|()| lying.lift(cell).map(|it| it.matter));
+            assert_eq!(lifted, left);
+            assert_eq!(lying.count(), 0);
+        }
     }
 }

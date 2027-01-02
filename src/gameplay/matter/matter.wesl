@@ -25,7 +25,7 @@ struct Look {
 @if(VERTEX_COLORS)
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    return vec4(lit(in.color.rgb, vec3(0.0, 0.0, 1.0), SCATTERED_IN_THE_AIR, in.world_position.xy), in.color.a);
+    return vec4(lit(vec4(in.color.rgb, 0.0), vec3(0.0, 0.0, 1.0), SCATTERED_IN_THE_AIR, in.world_position.xy), in.color.a);
 }
 
 @else
@@ -42,7 +42,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let north = height(cell + vec2(0, 1)) - height(cell - vec2(0, 1));
     let up = normalize(vec3(-vec2(east, north) * STEEPNESS, 1.0));
     let shade = 0.75 + 0.5 * f32(grain.g / HEIGHTS) / f32(SHADES);
-    return vec4(lit(look.colors[grain.r].rgb * shade, up, SCATTERED_AT_REST, at), 1.0);
+    let color = look.colors[grain.r] * vec4(vec3(shade), 1.0);
+    return vec4(lit(color, up, SCATTERED_AT_REST, at), 1.0);
 }
 
 fn height(cell: vec2<i32>) -> f32 {
@@ -50,7 +51,7 @@ fn height(cell: vec2<i32>) -> f32 {
     return f32(textureLoad(grains, clamp(cell, vec2(0), size - 1), 0).g % HEIGHTS);
 }
 
-fn lit(color: vec3<f32>, up: vec3<f32>, scattered: f32, at: vec2<f32>) -> vec3<f32> {
+fn lit(color: vec4<f32>, up: vec3<f32>, scattered: f32, at: vec2<f32>) -> vec3<f32> {
     var light = vec3(0.0);
     var caught = MOONLIGHT * max(dot(up, MOON), 0.0);
     for (var i = 0u; i < light_count(); i++) {
@@ -61,5 +62,6 @@ fn lit(color: vec3<f32>, up: vec3<f32>, scattered: f32, at: vec2<f32>) -> vec3<f
         caught += arriving * mix(max(dot(up, to_light), 0.0), 1.0, scattered) * LIGHT_GAIN;
     }
     let brightest = max(caught.r, max(caught.g, caught.b));
-    return color * caught / (1.0 + brightest / MOST_CAUGHT) / reveal(light);
+    let white = vec3(brightest);
+    return color.rgb * mix(caught, white, color.a) / (1.0 + brightest / MOST_CAUGHT) / reveal(light);
 }

@@ -1,4 +1,4 @@
-//! What spells that are made for matter do to it: the oil and the embers they leave, and
+//! What spells that are made for matter do to it: the liquids and the embers they leave, and
 //! the wind that blows everything away.
 
 use bevy::prelude::*;
@@ -10,9 +10,11 @@ use crate::gameplay::{
     combat::Radius,
     player::Player,
     projectile::{Projectile, Splash},
+    spell::{Liquid, Puddle},
 };
 
 const OIL_PER_AREA: f32 = 0.35;
+const WATER_PER_AREA: f32 = 0.75;
 const OIL_ON_THE_WAY: Trail = Trail {
     matter: Matter::Oil,
     per_unit: 1.2,
@@ -45,27 +47,37 @@ fn splash(
     level: Res<Level>,
     mut grains: ResMut<Grains>,
 ) {
-    let Splash { at, heading, reach } = *splash;
+    let Splash {
+        at,
+        heading,
+        puddle: Puddle { of, reach },
+    } = *splash;
     let player = players.iter().next().map(|at| at.translation.truncate());
-    let Some(at) = place_of_spill(at, heading, player, &level) else {
-        return;
+    let (matter, per_area, outward, at) = match of {
+        Liquid::Oil => {
+            let Some(at) = place_of_oil(at, heading, player, &level) else {
+                return;
+            };
+            (Matter::Oil, OIL_PER_AREA, 1.8, at)
+        }
+        Liquid::Water => (Matter::Water, WATER_PER_AREA, 0.9, at),
     };
     grains.throw(
         &level,
         Throw {
-            matter: Matter::Oil,
-            count: (reach * reach * OIL_PER_AREA) as usize,
+            matter,
+            count: (reach * reach * per_area) as usize,
             from: at,
             within: reach * 0.5,
             push: heading * 60.0,
-            outward: reach * 1.8,
+            outward: reach * outward,
             scatter: reach * 0.9,
             rise: 60.0,
         },
     );
 }
 
-fn place_of_spill(at: Vec2, heading: Vec2, player: Option<Vec2>, level: &Level) -> Option<Vec2> {
+fn place_of_oil(at: Vec2, heading: Vec2, player: Option<Vec2>, level: &Level) -> Option<Vec2> {
     let Some(player) = player.filter(|player| player.distance(at) < SPILLED_BEYOND) else {
         return Some(at);
     };
@@ -103,7 +115,7 @@ fn pass_over(
         if shot.gust > 0.0 {
             grains.sweep(from, to, radius.0);
         }
-        if shot.puddle > 0.0 {
+        if shot.puddle.is_some_and(|it| it.of == Liquid::Oil) {
             grains.strew(&level, &OIL_ON_THE_WAY, from, to, player);
         }
         if shot.leaves_embers {
@@ -318,7 +330,10 @@ mod tests {
             app.world_mut().trigger(Splash {
                 at,
                 heading,
-                reach: 45.0,
+                puddle: Puddle {
+                    of: Liquid::Oil,
+                    reach: 45.0,
+                },
             });
             run_frames(&mut app, 20);
             let oil = places_of(&app, Matter::Oil);

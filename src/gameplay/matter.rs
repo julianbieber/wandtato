@@ -9,6 +9,7 @@ mod lying;
 mod shining;
 mod stirring;
 mod throwing;
+mod water;
 
 use std::f32::consts::TAU;
 
@@ -36,9 +37,9 @@ const CLOD_SIZE: f32 = 4.0;
 const LOOSENESS: f32 = 0.13;
 
 /// Throws matter where bodies are hit and killed, shots explode and shots end, and stirs
-/// what lies where shots explode, bodies walk and shots fly low. Lets spells spill oil, drop
-/// embers and blow matter away. Grows the grass of every level, lets fire spread and hurts
-/// who stands in it.
+/// what lies where shots explode, bodies walk and shots fly low. Lets spells spill oil and
+/// water, embers and blow matter away. Grows the grass of every level, lets fire spread and
+/// hurts who stands in it, and slows enemies that stand in water.
 pub struct MatterPlugin;
 
 impl Plugin for MatterPlugin {
@@ -50,6 +51,7 @@ impl Plugin for MatterPlugin {
             stirring::stir,
             casting::cast,
             fire::burn,
+            water::wade,
         ));
     }
 }
@@ -104,6 +106,7 @@ enum Matter {
     Grass,
     Fire,
     Oil,
+    Water,
 }
 
 struct Traits {
@@ -118,7 +121,7 @@ struct Traits {
 }
 
 impl Matter {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Blood,
         Self::Ember,
         Self::Ash,
@@ -128,6 +131,7 @@ impl Matter {
         Self::Grass,
         Self::Fire,
         Self::Oil,
+        Self::Water,
     ];
 
     fn glows_for(self) -> Option<f32> {
@@ -222,6 +226,16 @@ impl Matter {
                 steepest: 1,
                 clod: 5,
                 fuel: Some(2.0),
+                clings: true,
+            },
+            Self::Water => Traits {
+                color: Srgba::rgb(0.2, 0.5, 0.95),
+                weight: 1.1,
+                grip: 420.0,
+                spring: 0.0,
+                steepest: 1,
+                clod: 5,
+                fuel: None,
                 clings: true,
             },
         }
@@ -380,10 +394,11 @@ impl Grains {
         });
         glowing.retain_mut(|it| {
             it.heat -= seconds / it.matter.glows_for().unwrap_or(f32::EPSILON);
-            if it.heat <= 0.0 {
+            let is_out = it.heat <= 0.0 || lying.column(it.cell).is_wet();
+            if is_out {
                 lying.turn_to_ash(it.cell, it.matter);
             }
-            it.heat > 0.0
+            !is_out
         });
         while lying.removable() > MOST_AT_REST {
             lying.remove_oldest();
