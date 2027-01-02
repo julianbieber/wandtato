@@ -92,9 +92,17 @@ Rooms differ in size and shape, some are corridors, and in some stands a pillar.
 room can be reached. Some are dead ends, and a few loops let the player escape a chase.
 Every opening is wide enough for the largest enemy.
 
+Eight things stand in the rooms, four rocks and four dead trees, in other places every
+wave and where possible one of each near the start. They stop everybody and everything
+that flies just as the rock between the rooms does, but not light. Of a tree only the trunk
+is in the way. The largest enemy gets around each of them on every side, so they give cover
+from spitters and never a safe corner. None stands where the player starts or on a pile of
+gold.
+
 A small map in a corner of the screen shows the rooms entered in this wave, where the player
 is, and which openings lead on: those not yet taken are bright. It shows neither enemies nor
-gold. It can be seen through, and changes corners when the player comes near it.
+gold, nor what stands in the rooms. It can be seen through, and changes corners when the
+player comes near it.
 
 Two rooms away from the start hold a pile of gold, later up to five, dead ends before
 others. Three enemies stand guard at each until they see the player or are hurt. Guards

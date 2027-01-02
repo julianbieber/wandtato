@@ -38,7 +38,7 @@ impl Reaches {
     /// from the right. Rays beyond [`SPACE`] are lost, and what they would have lit is lit
     /// as if there were no walls.
     pub fn cast(&mut self, level: &Level, from: Vec2, radius: f32, rays: usize) -> Fan {
-        if level.clearance(from) >= radius {
+        if level.wall_clearance(from) >= radius {
             return Fan::default();
         }
         let first = self.0.len();

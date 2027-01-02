@@ -5,7 +5,7 @@ mod plan;
 
 use bevy::prelude::*;
 
-pub use plan::Part;
+pub use plan::{Dice, Part};
 use plan::{Plan, PlannedRoom};
 
 const SPACING: f32 = 12.0;

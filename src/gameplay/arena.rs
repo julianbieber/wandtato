@@ -1,5 +1,6 @@
-//! The level a run is played in: which places are inside it, what its walls stop, and
-//! the land it is made of. Everything that asks about the level's shape asks here.
+//! The level a run is played in: which places are inside it, what its walls and
+//! obstacles stop, and the land it is made of. Everything that asks about the level's
+//! shape asks here.
 
 use std::f32::consts::{SQRT_2, TAU};
 
@@ -18,6 +19,7 @@ use super::{
     levels::open_level,
     light::{Lights, LitMaterial, REACHES, lit_material},
     maze::{Maze, Part, Room},
+    obstacle::{Obstacle, scatter},
 };
 use crate::screens::Screen;
 
@@ -63,18 +65,38 @@ impl Plugin for ArenaPlugin {
     }
 }
 
-/// The shape of the level that is played. The default is one open field without walls.
+/// The shape of the level that is played. The default is one open field without walls
+/// and obstacles.
 #[derive(Resource, Default)]
 pub struct Level {
     maze: Option<Maze>,
+    obstacles: Vec<Obstacle>,
 }
 
 impl Level {
-    /// The maze of `rooms` rooms that belongs to `seed`. For 6 to 24 rooms.
+    /// The maze of `rooms` rooms that belongs to `seed`, with obstacles in some of them.
+    /// The largest body has room at the start, around each room's deepest place, and on
+    /// every side of an obstacle. For 6 to 24 rooms.
     pub fn maze(seed: u64, rooms: usize) -> Self {
-        Self {
+        let mut level = Self {
             maze: Some(Maze::new(seed, ARENA_SIZE, ABYSS, rooms)),
+            obstacles: Vec::new(),
+        };
+        let deepest: Vec<Vec2> = level.rooms().iter().map(|room| room.deepest).collect();
+        level.obstacles = scatter(seed, ARENA_SIZE, &deepest, |at| level.wall_clearance(at));
+        level
+    }
+
+    #[cfg(test)]
+    pub fn with_obstacles(obstacles: Vec<Obstacle>) -> Self {
+        Self {
+            maze: None,
+            obstacles,
         }
+    }
+
+    pub fn obstacles(&self) -> &[Obstacle] {
+        &self.obstacles
     }
 
     #[cfg(test)]
@@ -108,11 +130,21 @@ impl Level {
         };
         Self {
             maze: Some(Maze::shaped(open, ARENA_SIZE, ABYSS)),
+            obstacles: Vec::new(),
         }
     }
 
-    /// How far `at` is from the nearest wall. Negative inside one.
+    /// How far `at` is from the nearest wall or obstacle. Negative inside one.
     pub fn clearance(&self, at: Vec2) -> f32 {
+        let obstacles = self.obstacles.iter();
+        obstacles
+            .map(|obstacle| obstacle.clearance(at))
+            .fold(self.wall_clearance(at), f32::min)
+    }
+
+    /// How far `at` is from the nearest wall, whatever obstacles are there. Negative inside
+    /// a wall.
+    pub fn wall_clearance(&self, at: Vec2) -> f32 {
         let to_edge = -beyond_edge(at);
         match &self.maze {
             Some(maze) => maze.clearance(at).min(to_edge),
@@ -121,35 +153,40 @@ impl Level {
     }
 
     /// The point nearest to `position` at which a body of `radius` is wholly inside the
-    /// level and outside its walls. For a body on the move [`Level::walk`] is the one to
-    /// ask: the nearest point may be on the other side of a wall.
+    /// level and outside its walls and obstacles. For a body on the move [`Level::walk`] is
+    /// the one to ask: the nearest point may be on the other side of a wall.
     pub fn clamp(&self, position: Vec2, radius: f32) -> Vec2 {
         let limit = ARENA_SIZE / 2.0 - Vec2::splat(radius);
         let position = position.clamp(-limit, limit);
-        match &self.maze {
+        let position = match &self.maze {
             Some(maze) if maze.clearance(position) < radius - SLACK => {
                 maze.nearest_open(position, radius)
             }
             _ => position,
-        }
+        };
+        let mut obstacles = self.obstacles.iter();
+        obstacles
+            .find(|obstacle| obstacle.clearance(position) < radius - SLACK)
+            .map_or(position, |obstacle| obstacle.push_out(position, radius))
     }
 
     /// Whether a body of `radius` at `position` is wholly inside the level and outside
-    /// its walls.
+    /// its walls and obstacles.
     pub fn has_room(&self, position: Vec2, radius: f32) -> bool {
         self.clearance(position) >= radius - SLACK
     }
 
     /// Where a body of `radius` that is at `from` gets on its way to `to`. It slides
-    /// along the walls it meets and never comes through one, however far `to` is.
+    /// along the walls and obstacles it meets and never comes through one, however far
+    /// `to` is.
     pub fn walk(&self, from: Vec2, to: Vec2, radius: f32) -> Vec2 {
         let steps = (from.distance(to) / LONGEST_STEP).ceil().max(1.0);
         let step = (to - from) / steps;
         (0..steps as usize).fold(from, |at, _| self.clamp(at + step, radius))
     }
 
-    /// The first place inside a wall on the straight line from `from` to `to`, or `None`
-    /// if the line is free.
+    /// The first place inside a wall or an obstacle on the straight line from `from` to
+    /// `to`, or `None` if the line is free.
     pub fn wall_between(&self, from: Vec2, to: Vec2) -> Option<Vec2> {
         self.block_between(from, to, 0.0)
     }
@@ -159,21 +196,21 @@ impl Level {
         self.block_between(from, to, radius).is_none()
     }
 
-    /// How far light gets from `from` in `direction`, or `None` if nothing stops it within
-    /// `farthest`. It lights the face of the wall that stops it and never comes out on the
-    /// other side. `direction` has a length of one.
+    /// How far light gets from `from` in `direction`, or `None` if no wall stops it within
+    /// `farthest`. Obstacles let it pass. It lights the face of the wall that stops it and
+    /// never comes out on the other side. `direction` has a length of one.
     pub fn light_end(&self, from: Vec2, direction: Vec2, farthest: f32) -> Option<f32> {
         let mut walked = 0.0;
-        let mut clearance = self.clearance(from);
+        let mut clearance = self.wall_clearance(from);
         while clearance > 0.0 {
             walked += clearance.max(SHORTEST_STEP_OF_LIGHT);
             if walked >= farthest {
                 return None;
             }
-            clearance = self.clearance(from + direction * walked);
+            clearance = self.wall_clearance(from + direction * walked);
         }
         while clearance > -LIT_ROCK {
-            let next = self.clearance(from + direction * (walked + SHORTEST_STEP_OF_LIGHT));
+            let next = self.wall_clearance(from + direction * (walked + SHORTEST_STEP_OF_LIGHT));
             if next >= clearance {
                 break;
             }
@@ -434,7 +471,7 @@ impl<'a> Land<'a> {
     }
 
     fn rim_color(&self, at: Vec2) -> Srgba {
-        let outside = -self.level.clearance(at);
+        let outside = -self.level.wall_clearance(at);
         if outside <= -FOOT {
             return Srgba::NONE;
         }
@@ -459,7 +496,7 @@ impl<'a> Land<'a> {
     }
 
     fn bank(&self, at: Vec2) -> f32 {
-        let outside = -self.level.clearance(at);
+        let outside = -self.level.wall_clearance(at);
         if outside <= 0.0 {
             return 0.0;
         }

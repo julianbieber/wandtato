@@ -117,8 +117,26 @@ mod tests {
         arena::Level,
         combat::{CombatPlugin, Hit},
         hud::HudPlugin,
+        obstacle::{self, Obstacle},
         testing::{FRAME, count, playing, run_frames},
     };
+
+    #[test]
+    fn the_player_slides_around_a_rock_in_the_way() {
+        let mut app = playing((CombatPlugin, HudPlugin, PlayerPlugin));
+        app.insert_resource(Level::with_obstacles(vec![Obstacle {
+            kind: obstacle::Kind::Rock,
+            at: Vec2::new(120.0, -5.0),
+            radius: 40.0,
+        }]));
+        for _ in 0..20 {
+            hold(&mut app, &[KeyCode::KeyD], 1);
+            let at = position(&mut app);
+            let level = app.world().resource::<Level>();
+            assert!(level.has_room(at, RADIUS), "{at}");
+        }
+        assert!(position(&mut app).x > 200.0);
+    }
 
     fn hold(app: &mut App, keys: &[KeyCode], frames: usize) {
         for key in keys {

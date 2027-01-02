@@ -126,6 +126,7 @@ mod tests {
         enemy::{EnemyPlugin, enemy},
         hud::HudPlugin,
         items::Item,
+        obstacle::{self, Obstacle},
         player::PlayerPlugin,
         testing::{count, playing, run_frames},
     };
@@ -333,6 +334,26 @@ mod tests {
         put_player_at(&mut app, FAR);
         run_frames(&mut app, 1);
         assert_eq!(held(&app), 7);
+    }
+
+    #[test]
+    fn gold_dropped_inside_a_rock_lies_where_the_player_can_stand() {
+        let mut app = fight();
+        app.insert_resource(Level::with_obstacles(vec![Obstacle {
+            kind: obstacle::Kind::Rock,
+            at: FAR,
+            radius: 40.0,
+        }]));
+        kill_enemy_at(&mut app, FAR + Vec2::new(3.0, 1.0));
+        let piece = app
+            .world_mut()
+            .query_filtered::<&Transform, With<GoldPiece>>()
+            .single(app.world())
+            .unwrap()
+            .translation
+            .truncate();
+        let level = app.world().resource::<Level>();
+        assert!(level.has_room(piece, player::RADIUS), "{piece}");
     }
 
     #[test]

@@ -121,7 +121,7 @@ impl Drawing {
         let pixel = |x: u32, y: u32| {
             let at = UVec2::new(x, y).as_vec2() + 0.5 - size.as_vec2() / 2.0;
             let at = at * Vec2::new(UNITS_PER_PIXEL, -UNITS_PER_PIXEL);
-            let share_open = (level.clearance(at) / UNITS_PER_PIXEL + 0.5).clamp(0.0, 1.0);
+            let share_open = (level.wall_clearance(at) / UNITS_PER_PIXEL + 0.5).clamp(0.0, 1.0);
             let part = level.part_at(at).filter(|_| share_open > 0.0)?;
             Some((part, share_open))
         };
