@@ -5,6 +5,7 @@ mod plan;
 
 use bevy::prelude::*;
 
+pub use plan::Part;
 use plan::{Plan, PlannedRoom};
 
 const SPACING: f32 = 12.0;
@@ -24,6 +25,7 @@ pub struct Maze {
     down: usize,
     corner: Vec2,
     rooms: Vec<Room>,
+    plan: Option<Plan>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,13 +45,13 @@ impl Maze {
     pub fn new(seed: u64, size: Vec2, margin: f32, rooms: usize) -> Self {
         (0..)
             .map(|attempt: u64| seed ^ attempt << 32)
-            .find_map(|seed| Self::with_every_room(&Plan::new(seed, size, rooms), size, margin))
+            .find_map(|seed| Self::with_every_room(Plan::new(seed, size, rooms), size, margin))
             .expect("some layout has all of its rooms connected")
     }
 
-    fn with_every_room(plan: &Plan, size: Vec2, margin: f32) -> Option<Self> {
+    fn with_every_room(plan: Plan, size: Vec2, margin: f32) -> Option<Self> {
         let mut maze = Self::solid(size, margin);
-        maze.dig(plan);
+        maze.dig(&plan);
         maze.measure();
         if maze.fill_pockets() {
             maze.measure();
@@ -58,12 +60,25 @@ impl Maze {
         maze.rooms = rooms
             .map(|room| maze.survey(room))
             .collect::<Option<Vec<Room>>>()?;
+        maze.plan = Some(plan);
         Some(maze)
     }
 
     /// The rooms of a maze made by [`Maze::new`].
     pub fn rooms(&self) -> &[Room] {
         &self.rooms
+    }
+
+    /// The rooms that each opening joins, by their index in [`Maze::rooms`]. No two
+    /// openings join the same two.
+    pub fn openings(&self) -> impl Iterator<Item = [usize; 2]> {
+        self.plan.iter().flat_map(Plan::joined_rooms)
+    }
+
+    /// Which of [`Maze::rooms`] or [`Maze::openings`] an open place belongs to. Of a
+    /// place inside the rock it names whichever part is there. `None` beyond the rooms.
+    pub fn part_at(&self, at: Vec2) -> Option<Part> {
+        self.plan.as_ref()?.part_at(at)
     }
 
     fn survey(&self, room: &PlannedRoom) -> Option<Room> {
@@ -107,6 +122,7 @@ impl Maze {
             down,
             corner: -cells * SPACING,
             rooms: Vec::new(),
+            plan: None,
         }
     }
 
@@ -352,6 +368,72 @@ mod tests {
                     .find(|&node| maze.place(node) == room.deepest)
                     .unwrap();
                 assert!(reached[node], "seed {seed}: {room:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_walk_through_an_opening_leads_from_one_of_its_rooms_to_the_other() {
+        for (seed, maze) in mazes() {
+            let openings: Vec<[usize; 2]> = maze.openings().collect();
+            let mut crossed = vec![false; openings.len()];
+            for node in 0..maze.clearances.len() {
+                let at = maze.place(node);
+                let Some(Part::Opening(opening)) = maze.part_at(at) else {
+                    continue;
+                };
+                if maze.clearances[node] < WIDEST_BODY {
+                    continue;
+                }
+                crossed[opening] = true;
+                for beside in maze.neighbours(node) {
+                    if maze.clearances[beside] < WIDEST_BODY {
+                        continue;
+                    }
+                    match maze.part_at(maze.place(beside)).unwrap() {
+                        Part::Room(room) => {
+                            assert!(openings[opening].contains(&room), "seed {seed} at {at}");
+                        }
+                        Part::Opening(other) => assert_eq!(opening, other, "seed {seed} at {at}"),
+                    }
+                }
+            }
+            assert!(crossed.iter().all(|it| *it), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn rooms_touch_only_through_openings_and_no_two_join_the_same_rooms() {
+        for (seed, maze) in mazes() {
+            for node in (0..maze.clearances.len()).filter(|&it| maze.clearances[it] > 0.0) {
+                let Some(Part::Room(room)) = maze.part_at(maze.place(node)) else {
+                    continue;
+                };
+                for beside in maze
+                    .neighbours(node)
+                    .filter(|&it| maze.clearances[it] > 0.0)
+                {
+                    if let Some(Part::Room(other)) = maze.part_at(maze.place(beside)) {
+                        assert_eq!(room, other, "seed {seed} at {}", maze.place(node));
+                    }
+                }
+            }
+            let mut joined: Vec<[usize; 2]> = maze.openings().collect();
+            joined.iter_mut().for_each(|rooms| rooms.sort_unstable());
+            joined.sort_unstable();
+            assert!(
+                joined.windows(2).all(|pair| pair[0] != pair[1]),
+                "seed {seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_deepest_place_of_a_room_is_in_it() {
+        for (seed, maze) in mazes() {
+            for (index, room) in maze.rooms().iter().enumerate() {
+                let part = maze.part_at(room.deepest);
+                assert_eq!(part, Some(Part::Room(index)), "seed {seed}: {room:?}");
             }
         }
     }

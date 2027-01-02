@@ -48,7 +48,8 @@ const HELP: [(&str, &str); 7] = [
         "The rooms",
         "Every wave is fought in another maze of rooms, with more rooms each time. Rock \
          stops you, them and everything that flies. They know the way to you: meet them in \
-         an opening. At the end of some dead ends lies a guarded pile of gold.",
+         an opening. At the end of some dead ends lies a guarded pile of gold. The map in the \
+         corner shows where you have been, and openings you have not taken are bright.",
     ),
     (
         "Cast order",
