@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use super::{
     Phase, Step,
     arena::Level,
+    boss::{Boss, boss},
     camera::battlefield,
     combat::Health,
     debug_start::DebugStart,
@@ -96,6 +97,17 @@ impl Wave {
         enemy_of_kind(kind, grunt, grunt_health, position)
     }
 
+    /// A boss as strong as this wave makes him, complete to spawn at `position`. He is not
+    /// one of its [`Wave::enemies`].
+    pub fn boss(&self, position: Vec2) -> impl Bundle + use<> {
+        let Difficulty {
+            grunt_health,
+            grunt,
+            ..
+        } = difficulty(self.number);
+        boss(grunt, grunt_health, position)
+    }
+
     /// Lets the enemies that have not arrived yet do so evenly over the whole wave.
     pub fn spread_arrivals(&mut self) {
         let left = self.enemies().saturating_sub(self.sent).max(1);
@@ -153,7 +165,10 @@ fn return_stragglers(
     player: Single<&Transform, (With<Player>, Without<Enemy>)>,
     level: Res<Level>,
     ways: Res<Ways>,
-    mut enemies: Query<(&mut Transform, &mut WalkedFrom), (With<Enemy>, Without<Asleep>)>,
+    mut enemies: Query<
+        (&mut Transform, &mut WalkedFrom),
+        (With<Enemy>, Without<Asleep>, Without<Boss>),
+    >,
     mut wave: ResMut<Wave>,
 ) {
     let player = player.translation.truncate();
@@ -645,6 +660,35 @@ mod tests {
             assert!(from(Vec2::ZERO, side), "{side}");
             assert_eq!(from(corner, side), side.element_sum() < 0.0, "{side}");
         }
+    }
+
+    #[test]
+    fn enemies_arrive_in_the_room_of_the_boss_out_of_sight_from_wherever_the_player_is() {
+        for seed in 0..5 {
+            let level = Level::for_boss(seed);
+            for player in places_to_stand() {
+                let player = level.clamp(player, 16.0);
+                let ways = Ways::to(player, &level);
+                let seen = frame(player, PICTURE);
+                for index in 0..40 {
+                    let point = arrival_point(index, player, &level, &ways);
+                    let place = format!("{point} for {player} with seed {seed}");
+                    assert!(level.has_room(point, WIDEST_BODY), "{place}");
+                    assert!(!seen.contains(point), "{place}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_boss_left_far_behind_stays_where_he_is() {
+        let mut app = run();
+        let far = Vec2::new(1760.0, 0.0);
+        let boss = wave(&app).boss(far);
+        let boss = app.world_mut().spawn(boss).id();
+        run_frames(&mut app, 1);
+        let at = app.world().get::<Transform>(boss).unwrap().translation;
+        assert_eq!(at.truncate(), far);
     }
 
     #[test]

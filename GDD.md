@@ -85,14 +85,21 @@ One level, about three screens wide and three high, with a bank of earth around 
 picture follows the player and stops at the bank.
 
 The level is a maze of rooms with raised rock between them, another one in every wave. The
-first has 6 large rooms, and every wave adds 2, so the last has 24 small ones. A wave starts
+first has 6 large rooms, and every wave adds 2, so the ninth has 22 small ones. A wave starts
 with the player in the middle.
+
+The tenth and last wave is no maze but a fight against the boss, in one wide open room with
+nothing in it: no rocks, no trees, no gold and no guards. Other enemies keep coming. The boss
+is four times as wide as a grunt and slow. Every few seconds he stops, and for a second a red
+lane on the ground fills up to show where he will charge. Then he charges along it, straight
+and faster than the player walks. The lane does not turn with the player, so a step aside is
+enough. A bar across the top of the arena shows how much health he has left.
 
 Rooms differ in size and shape, some are corridors, and in some stands a pillar. Every
 room can be reached. Some are dead ends, and a few loops let the player escape a chase.
 Every opening is wide enough for the largest enemy.
 
-Eight things stand in the rooms, four rocks and four dead trees, in other places every
+Eight things stand in the rooms of a maze, four rocks and four dead trees, in other places every
 wave and where possible one of each near the start. They stop everybody and everything
 that flies just as the rock between the rooms does, but not light. Of a tree only the trunk
 is in the way. The largest enemy gets around each of them on every side, so they give cover
@@ -122,7 +129,7 @@ thin them out.
 
 ## Win/Lose Conditions
 
-- Win by surviving wave ten.
+- Win by killing the boss of wave ten, which ends the run at once, or by surviving the wave.
 - Lose when health reaches zero.
 
 ## Candidate tasks

@@ -37,7 +37,8 @@ const HELP: [(&str, &str); 7] = [
         "The night",
         "You are alone in the dark with a lantern, and things come for its light. Some \
          want to touch you, some spit from afar. At zero health you die, and nothing you \
-         gathered is kept. Survive ten waves to win.",
+         gathered is kept. Survive ten waves to win, or kill the boss who waits in the \
+         tenth.",
     ),
     (
         "You",

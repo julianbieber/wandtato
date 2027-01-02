@@ -1,5 +1,5 @@
 //! What each wave is fought in: opens a new level whenever the fighting starts, with
-//! the gold that lies in it and the enemies that guard it.
+//! the gold that lies in it and the enemies that guard it, or with the boss.
 
 use bevy::{prelude::*, time::Real};
 
@@ -19,9 +19,11 @@ const FIRST_PILES: u32 = 2;
 const WAVES_PER_MORE_PILE: u32 = 3;
 const GUARDS_PER_PILE: u32 = 3;
 const GUARD_DISTANCE: f32 = 46.0;
+const BOSS_STARTS_AT: Vec2 = Vec2::new(480.0, 0.0);
 
-/// Gives every wave a maze of its own with the player in its middle. Without it the
-/// level stays as it is and holds neither gold nor guards.
+/// Gives every wave a maze of its own with the player in its middle, and the last wave an
+/// open room with the boss. Without it the level stays as it is and holds neither gold
+/// nor guards nor a boss.
 pub fn open_levels(app: &mut App) {
     app.init_resource::<MazeSeed>()
         .add_systems(OnEnter(Phase::Fighting), open_level);
@@ -48,7 +50,13 @@ pub fn open_level(
     mut commands: Commands,
 ) {
     let number = wave.number();
-    *level = Level::maze(seed.of_wave(number, &time), rooms(number));
+    let seed = seed.of_wave(number, &time);
+    if number == WAVES {
+        *level = Level::for_boss(seed);
+        commands.spawn(wave.boss(BOSS_STARTS_AT));
+    } else {
+        *level = Level::maze(seed, rooms(number));
+    }
     player.translation = Vec3::ZERO.with_z(player.translation.z);
 
     let hoards = hoards(level.rooms(), piles(number));
@@ -104,8 +112,9 @@ mod tests {
     use super::*;
     use crate::{
         gameplay::{
+            boss::Boss,
             combat::CombatPlugin,
-            enemy::Enemy,
+            enemy::{Enemy, Kind},
             gold::{GoldPiece, GoldPlugin},
             hud::HudPlugin,
             player::PlayerPlugin,
@@ -154,15 +163,31 @@ mod tests {
     }
 
     #[test]
-    fn every_wave_of_a_run_has_more_rooms_than_the_one_before() {
+    fn every_wave_before_the_last_has_more_rooms_than_the_one_before() {
         let mut app = run();
         let mut before = deepest(&app).len();
-        for _ in 1..WAVES {
+        for _ in 2..WAVES {
             next_wave(&mut app);
             let now = deepest(&app).len();
             assert!(now > before, "{now} after {before}");
             before = now;
         }
+    }
+
+    #[test]
+    fn only_the_last_wave_has_a_boss_and_it_has_one_open_room_without_gold_or_guards() {
+        let mut app = run();
+        for _ in 1..WAVES {
+            assert_eq!(count::<Boss>(&mut app), 0);
+            next_wave(&mut app);
+        }
+        assert_eq!(places::<Boss>(&mut app), [BOSS_STARTS_AT]);
+        assert_eq!(count::<GoldPiece>(&mut app), 0);
+        assert_eq!(count::<Asleep>(&mut app), 0);
+        let level = app.world().resource::<Level>();
+        assert_eq!(level.rooms().len(), 1);
+        assert!(level.obstacles().is_empty());
+        assert!(level.has_room(BOSS_STARTS_AT, Kind::Boss.traits().radius));
     }
 
     #[test]
@@ -212,7 +237,7 @@ mod tests {
 
     #[test]
     fn most_piles_of_every_wave_lie_in_dead_ends() {
-        for wave in 1..=WAVES {
+        for wave in 1..WAVES {
             for seed in 0..10 {
                 let level = Level::maze(seed, rooms(wave));
                 let hoards = hoards(level.rooms(), piles(wave));
